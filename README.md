@@ -28,6 +28,8 @@ The list applies to the page and every control. Devices must also pass the exist
 
 ## Controls
 
+On Windows 10 version 1809 or later, the remote shows the current track’s title and artist when the player shares them with Windows.
+
 | Control | What it does |
 | --- | --- |
 | **Previous / Next** | Skips tracks in the active media player. |

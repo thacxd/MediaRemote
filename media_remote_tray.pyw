@@ -1,3 +1,4 @@
+from contextlib import ExitStack
 import ctypes
 from ctypes import byref, c_float, c_int, c_void_p, POINTER, wintypes as w
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -10,6 +11,7 @@ from socketserver import TCPServer
 import struct
 import sys
 import threading
+import time
 from uuid import UUID
 
 PORT = 8765
@@ -26,6 +28,7 @@ PAGE = """<!doctype html>
   :root { color-scheme:dark; background:#14171e; color:#f1f4ff; font:16px system-ui,sans-serif }
   main { max-width:400px; margin:36px auto; padding:0 12px }
   h1 { margin:0 0 20px; font-size:28px }
+  #track { overflow-wrap:anywhere }
   .row { display:grid; grid-template-columns:1fr 1.2fr 1fr; gap:8px; margin:12px 0 }
   button {
     min-height:60px; padding:6px; background:#272f42; color:inherit; font:inherit;
@@ -38,6 +41,7 @@ PAGE = """<!doctype html>
 </style>
 <main>
   <h1>Media Remote</h1>
+  <p id="track" hidden></p>
   <div class="row">
     <button data-command="previous">Previous</button>
     <button class="play" data-command="play">Play / Pause</button>
@@ -51,6 +55,7 @@ PAGE = """<!doctype html>
   <p id="message" role="status"></p>
 </main>
 <script nonce="@nonce@">
+  const track = document.getElementById('track');
   const volume = document.getElementById('volume');
   const message = document.getElementById('message');
   let pending = 0;
@@ -100,8 +105,29 @@ PAGE = """<!doctype html>
   for (const button of document.querySelectorAll('button[data-command]')) {
     button.addEventListener('click', () => send(button.dataset.command));
   }
-  setInterval(() => { if (!pending && !document.hidden) send(); }, 5000);
-  send();
+  async function refreshTrack() {
+    const abort = new AbortController();
+    const timeout = setTimeout(() => abort.abort(), 4000);
+    let value = '';
+    try {
+      const response = await fetch('/track', {signal: abort.signal});
+      if (response.ok) value = await response.text();
+    } catch {
+      // Track information is optional.
+    } finally {
+      clearTimeout(timeout);
+    }
+    if (track.textContent !== value) track.textContent = value;
+    track.hidden = !value;
+  }
+
+  function refresh() {
+    if (!pending) send();
+    refreshTrack();
+  }
+
+  setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+  refresh();
 </script></html>
 """.replace("@nonce@", NONCE).encode("utf-8")
 
@@ -195,6 +221,77 @@ def master_volume(step):
         uninitialize()
 
 
+def current_track():
+    combase = ctypes.windll.combase
+    initialize = winapi(combase, "RoInitialize", w.LONG, c_int)
+    uninitialize = winapi(combase, "RoUninitialize", None)
+    activate = winapi(combase, "RoGetActivationFactory", w.LONG, c_void_p, POINTER(GUID), POINTER(c_void_p))
+    create_string = winapi(combase, "WindowsCreateString", w.LONG, w.LPCWSTR, w.UINT, POINTER(c_void_p))
+    delete_string = winapi(combase, "WindowsDeleteString", w.LONG, c_void_p)
+    string_buffer = winapi(combase, "WindowsGetStringRawBuffer", c_void_p, c_void_p, POINTER(w.UINT))
+    manager_iid = GUID.from_buffer_copy(UUID("2050c4ee-11a0-57de-aed7-c97c70338245").bytes_le)
+    async_iid = GUID.from_buffer_copy(UUID("00000036-0000-0000-c000-000000000046").bytes_le)
+
+    check(initialize(1))  # RO_INIT_MULTITHREADED.
+    with ExitStack() as cleanup:
+        cleanup.callback(uninitialize)
+
+        def own(obj):
+            if obj:
+                cleanup.callback(method(obj, 2, w.ULONG), obj)  # IUnknown::Release.
+            return obj
+
+        def get_pointer(obj, slot):
+            pointer = c_void_p()
+            check(method(obj, slot, w.LONG, POINTER(c_void_p))(obj, byref(pointer)))
+            return pointer
+
+        def wait_for(obj, slot):
+            operation = own(get_pointer(obj, slot))
+            if not operation:
+                return operation
+            info = c_void_p()
+            query = method(operation, 0, w.LONG, POINTER(GUID), POINTER(c_void_p))
+            check(query(operation, byref(async_iid), byref(info)))
+            own(info)
+            get_status = method(info, 7, w.LONG, POINTER(c_int))
+            status = c_int()
+            deadline = time.monotonic() + 1
+            while True:
+                check(get_status(info, byref(status)))
+                if status.value:
+                    return own(get_pointer(operation, 8))  # IAsyncOperation::GetResults.
+                if time.monotonic() >= deadline:
+                    method(info, 9, w.LONG)(info)  # IAsyncInfo::Cancel.
+                    raise TimeoutError("Windows media session timed out.")
+                time.sleep(0.01)
+
+        def read_string(obj, slot):
+            value = get_pointer(obj, slot)
+            cleanup.callback(delete_string, value)
+            length = w.UINT()
+            buffer = string_buffer(value, byref(length))
+            return ctypes.string_at(buffer, length.value * 2).decode("utf-16-le", errors="replace")
+
+        name = "Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager"
+        class_name, factory = c_void_p(), c_void_p()
+        check(create_string(name, len(name), byref(class_name)))
+        cleanup.callback(delete_string, class_name)
+        check(activate(class_name, byref(manager_iid), byref(factory)))
+        own(factory)
+        manager = wait_for(factory, 6)  # RequestAsync.
+        if not manager:
+            return ""
+        session = own(get_pointer(manager, 6))  # GetCurrentSession.
+        if not session:
+            return ""
+        properties = wait_for(session, 7)  # TryGetMediaPropertiesAsync.
+        if not properties:
+            return ""
+        title, artist = read_string(properties, 6), read_string(properties, 9)
+        return " — ".join(part for part in (title, artist) if part)
+
+
 def media_key(key):
     press = winapi(ctypes.windll.user32, "keybd_event", None, w.BYTE, w.BYTE, w.DWORD, ctypes.c_size_t)
     press(key, 0, 1, 0)  # Extended key down.
@@ -263,7 +360,13 @@ class Handler(BaseHTTPRequestHandler):
         if not post and command == "/":
             self.reply(200, page=True)
             return
-        if post and command in KEYS:
+        if not post and command == "/track":
+            try:
+                track = current_track()
+            except (OSError, AttributeError):
+                track = ""
+            self.reply(200, track)
+        elif post and command in KEYS:
             with self.server.media_key_lock:
                 media_key(KEYS[command])
             self.reply(204)
