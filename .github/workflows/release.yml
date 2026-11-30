@@ -59,6 +59,12 @@ jobs:
             if ($media.StatusCode -notin 200, 503) {
               throw "Unexpected media endpoint response: $($media.StatusCode)."
             }
+            $sessions = Invoke-WebRequest 'http://127.0.0.1:8765/sessions' -SkipHttpErrorCheck -TimeoutSec 5
+            if ($sessions.StatusCode -notin 200, 503 -or
+                ($media.StatusCode -eq 200 -and $sessions.StatusCode -ne 200) -or
+                ($sessions.StatusCode -eq 200 -and $sessions.Content -notmatch '^\[')) {
+              throw "Unexpected media sessions response: $($sessions.StatusCode)."
+            }
             python .github/check_tray_settings.py
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $page = Invoke-WebRequest 'http://127.0.0.1:8765/' -TimeoutSec 2

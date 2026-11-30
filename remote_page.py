@@ -6,36 +6,85 @@ import secrets
 NONCE = secrets.token_urlsafe(16)
 PAGE = """<!doctype html>
 <html lang="en"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#171419">
 <title>MediaRemote</title>
 <style nonce="@nonce@">
-  :root { color-scheme:dark; background:#14171e; color:#f1f4ff; font:16px system-ui,sans-serif }
-  main { max-width:420px; margin:24px auto; padding:0 16px }
-  h1 { margin:0 0 16px; font-size:20px }
+  :root {
+    color-scheme:dark; background:#171419; color:#fcf9fb;
+    font:16px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+    --muted:#c1b7c0; --accent:#ff5877; --surface:#272127; --line:#51424e;
+    --safe-top:env(safe-area-inset-top, 0px); --safe-bottom:env(safe-area-inset-bottom, 0px);
+  }
+  * { box-sizing:border-box }
+  body {
+    margin:0; min-height:100svh;
+    background:radial-gradient(140% 80% at 20% 0%,#392530,#211a22 56%,#171419 100%);
+  }
+  main {
+    max-width:458px; margin:auto;
+    padding:calc(14px + var(--safe-top)) 22px calc(12px + var(--safe-bottom));
+  }
+  h1 { margin:0; font-size:17px; font-weight:700; letter-spacing:-.025em }
   [hidden] { display:none !important }
-  .media { display:grid; grid-template-columns:80px minmax(0,1fr); align-items:center; gap:14px }
-  .cover { position:relative; display:grid; place-items:center; width:80px; height:80px;
-    overflow:hidden; border-radius:12px; background:#272f42; color:#aeccff; font-size:28px }
+  .top { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:12px }
+  .source {
+    display:grid; grid-template-columns:minmax(0, 1fr); gap:4px; min-width:0; width:56%;
+    color:var(--muted); font-size:12px; overflow:hidden;
+  }
+  select {
+    width:100%; min-width:0; min-height:44px; padding:0 8px; border:1px solid var(--line);
+    border-radius:12px; background:var(--surface); color:inherit; font:inherit; font-size:16px; text-overflow:ellipsis;
+  }
+  .cover {
+    position:relative; display:grid; place-items:center; margin:0 auto 14px;
+    width:min(100%, 380px, max(112px, calc(100svh - 395px - var(--safe-top) - var(--safe-bottom))));
+    aspect-ratio:1; overflow:hidden;
+    background:linear-gradient(145deg,#694651,#402c3c 64%,#302431);
+    border-radius:12px; color:#e2b3c5; box-shadow:0 16px 38px #0e0913a3;
+    font-size:clamp(42px,13vw,84px);
+  }
   .cover img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover }
-  #title, #details { margin:0; overflow-wrap:anywhere }
-  #title { font-size:22px; line-height:1.15 }
-  #details { margin-top:5px; color:#c3cbe0 }
-  .row { display:grid; grid-template-columns:1fr 1.2fr 1fr; gap:8px; margin:12px 0 }
-  button { min-height:48px; padding:6px; background:#272f42; color:inherit; font:inherit;
-    border:1px solid #58617a; border-radius:10px; touch-action:manipulation }
-  button:active { background:#3c4863 }
-  .play { background:#adbeff; color:#111c39 }
+  #title, #details { margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  #title { font-size:clamp(23px,6.3vw,30px); line-height:1.1; letter-spacing:-.04em }
+  #details { margin-top:4px; color:var(--muted); font-size:15px; line-height:1.25 }
+  button {
+    min-height:44px; padding:0 14px; border:1px solid var(--line); border-radius:99px;
+    background:var(--surface); color:inherit; font:inherit; touch-action:manipulation;
+  }
+  button:active { filter:brightness(1.25) }
   button:disabled, input:disabled { opacity:.55 }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:3px }
+  select:focus-visible { outline-offset:-2px }
+  .transport { display:flex; justify-content:center; align-items:center; gap:24px; margin:8px 0 12px }
+  .transport button { display:grid; place-items:center; width:50px; height:50px; padding:0; background:transparent; border-color:transparent }
+  .transport .play { width:58px; height:58px; border:0; background:#faeef3; color:#271923 }
+  .glyph { display:block; width:24px; height:24px; position:relative }
+  .glyph::before { content:""; position:absolute; inset:2px; background:currentColor }
+  .glyph-play::before { clip-path:polygon(25% 0,100% 50%,25% 100%) }
+  .glyph-pause::before { clip-path:polygon(12% 0,38% 0,38% 100%,12% 100%,12% 0,62% 0,88% 0,88% 100%,62% 100%,62% 0) }
+  .glyph-next::before { clip-path:polygon(0 0,70% 50%,0 100%,0 0,78% 0,100% 0,100% 100%,78% 100%,78% 0) }
+  .glyph-prev { transform:scaleX(-1) }
   .times, .volume-title { display:flex; justify-content:space-between; align-items:center; gap:8px }
-  .times, output { color:#c3cbe0; font-variant-numeric:tabular-nums }
-  #timeline, .volume { margin-top:16px }
-  .volume { padding-top:12px; border-top:1px solid #373f51 }
-  progress, input[type=range] { width:100%; margin:4px 0; accent-color:#adbeff }
-  input[type=range] { height:32px }
-  #message { color:#ffbdad; overflow-wrap:anywhere }
+  .times, output { color:var(--muted); font-size:13px; font-variant-numeric:tabular-nums }
+  #timeline { margin-top:8px }
+  .volume { padding:9px 0 8px }
+  .volume-title { font-size:14px; font-weight:600 }
+  .volume-buttons { display:flex; gap:7px }
+  .volume-buttons button { flex:1; font-size:14px; background:#372d37; border-color:transparent }
+  progress, input[type=range] { width:100%; margin:0; accent-color:var(--accent) }
+  input[type=range] { height:32px; display:block }
+  #seek { touch-action:pan-y }
+  #seek:active { cursor:grabbing }
+  progress { height:8px; margin:15px 0 12px; display:block }
+  #message { color:#ffbdad; margin:12px 0 0; font-size:14px; overflow-wrap:anywhere }
+  #message:empty { display:none }
 </style>
 <main>
-  <h1>MediaRemote</h1>
+  <header class="top">
+    <h1>MediaRemote</h1>
+    <label class="source" for="source">Media source<select id="source"><option value="">Automatic</option></select></label>
+  </header>
   <section class="media" aria-label="Now playing">
     <div class="cover" aria-hidden="true"><span>&#9835;</span><img id="artwork" alt="" hidden></div>
     <div><h2 id="title">No track information</h2><p id="details" hidden></p></div>
@@ -45,16 +94,15 @@ PAGE = """<!doctype html>
     <progress id="progress" aria-label="Playback position"></progress>
     <div class="times"><span id="elapsed"></span><span id="duration"></span></div>
   </div>
-  <div class="row">
-    <button data-action="/previous">Previous</button>
-    <button class="play" id="play" data-action="/play">Play / Pause</button>
-    <button data-action="/next">Next</button>
+  <div class="transport">
+    <button data-action="/previous" aria-label="Previous"><span class="glyph glyph-next glyph-prev" aria-hidden="true"></span></button>
+    <button class="play" id="play" data-action="/play" aria-label="Play / Pause"><span id="play-glyph" class="glyph glyph-play" aria-hidden="true"></span></button>
+    <button data-action="/next" aria-label="Next"><span class="glyph glyph-next" aria-hidden="true"></span></button>
   </div>
-  <button id="follow-windows" data-action="/follow-windows" hidden>Follow Windows</button>
   <section class="volume" aria-label="Windows volume">
     <div class="volume-title"><label for="volume">Windows volume</label><output id="level">&mdash;</output></div>
     <input id="volume" type="range" min="0" max="100" value="0" disabled>
-    <div class="row">
+    <div class="volume-buttons">
       <button data-action="/down" aria-label="Decrease volume by 2 percentage points">&minus;2</button>
       <button id="mute" data-action="/mute" aria-pressed="false" disabled>Mute</button>
       <button data-action="/up" aria-label="Increase volume by 2 percentage points">+2</button>
@@ -65,7 +113,9 @@ PAGE = """<!doctype html>
 <script nonce="@nonce@">
   const byId = id => document.getElementById(id);
   const play = byId('play');
-  const followWindows = byId('follow-windows');
+  const playGlyph = byId('play-glyph');
+  const sourcePicker = byId('source');
+  const transportButtons = document.querySelectorAll('.transport button');
   const seek = byId('seek');
   const volume = byId('volume');
   const mute = byId('mute');
@@ -74,7 +124,7 @@ PAGE = """<!doctype html>
   const progress = byId('progress');
   const elapsedTime = byId('elapsed');
   const durationTime = byId('duration');
-  const errors = { playback: '', volume: '', audio: '', track: '' };
+  const errors = { playback: '', volume: '', audio: '', track: '', sources: '' };
   const queues = { playback: Promise.resolve(), volume: Promise.resolve() };
   const pending = { playback: 0, volume: 0 };
   const editing = { seek: false, volume: false };
@@ -85,17 +135,53 @@ PAGE = """<!doctype html>
   let artPath = '';
   let artworkRetryAt = 0;
   let positionTimer;
+  let seekTrack;
+  let seekPreview;
   let savedPlayback = {};
   try { savedPlayback = JSON.parse(sessionStorage.getItem('mediaRemotePlayback')) || {}; } catch {}
   const clientId = savedPlayback.clientId || Array.from(
     crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')
   ).join('');
   let resumePending = savedPlayback.resumePending === true;
+  let selectedSource = /^[0-9a-f]{32}$/.test(savedPlayback.selectedSource) ? savedPlayback.selectedSource : '';
+  let sources = [];
+  let renderedSources = '';
+  let readingSources = false;
+  let sourceChanging = false;
+  let selectingSource = false;
+
+  function showSources() {
+    const value = !selectedSource && resumePending ? 'paused' : selectedSource;
+    const signature = JSON.stringify([sources, value, sourceChanging]);
+    if (signature === renderedSources) {
+      if (sourcePicker.value !== value) sourcePicker.value = value;
+      return;
+    }
+    renderedSources = signature;
+    const options = [new Option('Automatic', '')];
+    if (value === 'paused') {
+      const paused = new Option('Paused session', 'paused');
+      paused.disabled = true;
+      options.push(paused);
+    }
+    for (const { id, app, title } of sources) {
+      options.push(new Option(title ? app + ' · ' + title : app, id));
+    }
+    if (selectedSource && !sources.some(({ id }) => id === selectedSource)) {
+      const missing = new Option(sourceChanging ? 'Changing track…' : 'Unavailable session', selectedSource);
+      missing.disabled = true;
+      options.push(missing);
+    }
+    sourcePicker.replaceChildren(...options);
+    sourcePicker.value = value;
+  }
 
   function setResumePending(value) {
     resumePending = value;
-    followWindows.hidden = !value;
-    try { sessionStorage.setItem('mediaRemotePlayback', JSON.stringify({ clientId, resumePending })); } catch {}
+    try {
+      sessionStorage.setItem('mediaRemotePlayback', JSON.stringify({ clientId, resumePending, selectedSource }));
+    } catch {}
+    showSources();
   }
   setResumePending(resumePending);
 
@@ -112,6 +198,7 @@ PAGE = """<!doctype html>
       const headers = { 'X-Media-Client': clientId };
       if (command) headers['X-Media-Remote'] = '1';
       if (resumePending) headers['X-Media-Resume'] = '1';
+      if (selectedSource) headers['X-Media-Source'] = selectedSource;
       const response = await fetch(path, {
         method: command ? 'POST' : 'GET',
         headers,
@@ -144,31 +231,60 @@ PAGE = """<!doctype html>
     mute.textContent = data.muted ? 'Unmute' : 'Mute';
   }
 
-  function queue(key, path) {
+  function queue(key, path, { nextSource, seekIntent } = {}) {
     const deadline = performance.now() + 4000;
     pending[key]++;
-    if (key === 'playback') trackRequest++;
-    else audioRevision++;
+    if (key === 'playback') {
+      trackRequest++;
+      sourcePicker.disabled = true;
+    } else audioRevision++;
     queues[key] = queues[key].then(async () => {
       const wasPlaying = path === '/play' ? state.playing : undefined;
+      const previousTrack = state.track;
+      let changeUntil = 0;
       let succeeded = false;
       try {
         const data = await request(path, true, deadline - performance.now());
+        if (seekIntent && seekPreview === seekIntent) {
+          seekIntent.confirmUntil = performance.now() + 1400;
+        }
         if (key === 'volume') {
           if (typeof data === 'string') showVolume(Number(data));
           else audioDetails(data);
           showError('audio', '');
         }
-        if (path === '/follow-windows') setResumePending(false);
-        if (path === '/play' && typeof data?.resumePending === 'boolean') setResumePending(data.resumePending);
+        if (path === '/select-source') {
+          selectedSource = nextSource;
+          sourceChanging = false;
+          setResumePending(false);
+          showTrack({});
+        }
+        if (data?.changingTrack) {
+          sourceChanging = true;
+          changeUntil = performance.now() + 6000;
+        }
+        if (typeof data?.resumePending === 'boolean') setResumePending(data.resumePending);
         showError(key, '');
         succeeded = true;
       } catch (error) {
+        if (seekIntent && seekPreview === seekIntent) {
+          seekPreview = undefined;
+          drawPosition();
+        }
         showError(key, error.message);
       } finally {
+        if (path === '/select-source') {
+          selectingSource = false;
+          for (const button of transportButtons) button.disabled = false;
+          seek.disabled = false;
+        }
         pending[key]--;
         if (!pending[key]) {
-          if (key === 'playback') void refreshTrack(succeeded ? wasPlaying : undefined);
+          if (key === 'playback') {
+            showSources();
+            sourcePicker.disabled = false;
+            void refreshTrack(succeeded ? wasPlaying : undefined, previousTrack, changeUntil);
+          }
           if (key === 'volume' && errors[key]) void refreshAudio();
         }
       }
@@ -182,6 +298,18 @@ PAGE = """<!doctype html>
     });
   }
 
+  sourcePicker.addEventListener('change', () => {
+    if (selectingSource) return;
+    selectingSource = true;
+    for (const button of transportButtons) button.disabled = true;
+    seek.disabled = true;
+    editing.seek = false;
+    seekPreview = undefined;
+    queue('playback', '/select-source', { nextSource: sourcePicker.value });
+  });
+  sourcePicker.addEventListener('pointerdown', () => { void refreshSources(); });
+  sourcePicker.addEventListener('focus', () => { void refreshSources(); });
+
   volume.addEventListener('input', () => {
     editing.volume = true;
     byId('level').textContent = volume.value + '%';
@@ -191,12 +319,29 @@ PAGE = """<!doctype html>
     queue('volume', '/volume/' + volume.value);
   });
   volume.addEventListener('pointercancel', () => { editing.volume = false; void refreshAudio(); });
-  seek.addEventListener('input', () => { editing.seek = true; drawPosition(); });
+  function beginSeek() {
+    if (!editing.seek) seekTrack = state.track;
+    editing.seek = true;
+    drawPosition();
+  }
+  seek.addEventListener('pointerdown', beginSeek);
+  seek.addEventListener('input', beginSeek);
   seek.addEventListener('change', () => {
-    if (editing.seek && !seek.hidden) queue('playback', '/seek/' + state.track + '/' + Number(seek.value) * 1000);
+    if (editing.seek && !seek.hidden && seekTrack === state.track) {
+      const position = Number(seek.value);
+      seekPreview = { track: seekTrack, position, startedAt: performance.now(), confirmUntil: 0 };
+      queue('playback', '/seek/' + seekTrack + '/' + position * 1000, { seekIntent: seekPreview });
+    }
     editing.seek = false;
+    drawPosition();
   });
   seek.addEventListener('pointercancel', () => { editing.seek = false; drawPosition(); });
+  seek.addEventListener('pointerup', () => {
+    requestAnimationFrame(() => {
+      editing.seek = false;
+      drawPosition();
+    });
+  });
   artwork.addEventListener('load', () => { artwork.hidden = false; });
   artwork.addEventListener('error', () => {
     artwork.hidden = true;
@@ -213,13 +358,15 @@ PAGE = """<!doctype html>
   function drawPosition() {
     if (timeline.hidden) return;
     const duration = state.end - state.start;
-    const position = editing.seek ? Number(seek.value) :
-      state.position + (performance.now() - observed) / 1000 * state.rate;
+    const now = performance.now();
+    const position = editing.seek && seekTrack === state.track ? Number(seek.value) : seekPreview ?
+      seekPreview.position + (now - seekPreview.startedAt) / 1000 * state.rate :
+      state.position + (now - observed) / 1000 * state.rate;
     const elapsed = Math.max(0, Math.min(duration, position - state.start));
     if (seek.hidden) {
       progress.value = elapsed;
     } else {
-      if (!editing.seek && !pending.playback) seek.value = Math.round(elapsed + state.start);
+      if (!editing.seek && (!pending.playback || seekPreview)) seek.value = Math.round(elapsed + state.start);
       seek.setAttribute('aria-valuetext', secondsLabel(Number(seek.value) - state.start));
     }
     elapsedTime.textContent = secondsLabel(elapsed);
@@ -233,17 +380,28 @@ PAGE = """<!doctype html>
   }
 
   function showTrack(data) {
-    if (state.track !== data.track) editing.seek = false;
+    if (editing.seek && state.track !== data.track) seekTrack = undefined;
+    const now = performance.now();
+    if (seekPreview) {
+      const predicted = seekPreview.position + (now - seekPreview.startedAt) / 1000 * data.rate;
+      if (seekPreview.track !== data.track || !Number.isFinite(data.position) ||
+          (seekPreview.confirmUntil && (now >= seekPreview.confirmUntil || Math.abs(data.position - predicted) <= 1.5))) {
+        seekPreview = undefined;
+      }
+    }
     state = data;
-    observed = performance.now();
+    observed = now;
     byId('title').textContent = data.title || 'No track information';
     const details = [data.artist, data.album].filter(Boolean).join(' · ');
     byId('details').textContent = details;
     byId('details').hidden = !details;
     if (data.resumePending && !resumePending) setResumePending(true);
-    play.textContent = resumePending ? 'Resume' : data.playing == null ? 'Play / Pause' : data.playing ? 'Pause' : 'Play';
+    const action = resumePending ? 'Resume' : data.playing == null ? 'Play / Pause' : data.playing ? 'Pause' : 'Play';
+    play.setAttribute('aria-label', action);
+    playGlyph.className = 'glyph ' + (action === 'Pause' ? 'glyph-pause' : 'glyph-play');
 
-    const path = data.artwork && data.track ? '/art/' + data.track + '/' + clientId : '';
+    const sourceSuffix = selectedSource ? '/' + selectedSource : '';
+    const path = data.artwork && data.track ? '/art/' + data.track + '/' + clientId + sourceSuffix : '';
     if (artPath !== path || (path && artworkRetryAt && performance.now() >= artworkRetryAt)) {
       artPath = path;
       artworkRetryAt = 0;
@@ -271,22 +429,30 @@ PAGE = """<!doctype html>
     updatePositionTimer();
   }
 
-  async function refreshTrack(wasPlaying) {
+  async function refreshTrack(wasPlaying, previousTrack, changeUntil = 0) {
     if (pending.playback) return;
     const id = ++trackRequest;
     try {
       const data = await request('/now-playing');
       if (id !== trackRequest) return;
-      showTrack(data);
+      const wasChanging = sourceChanging;
+      sourceChanging = data.changingTrack === true ||
+        (changeUntil > performance.now() && (!data.track || data.track === previousTrack));
+      showSources();
+      if (!data.changingTrack) showTrack(data);
+      if (wasChanging && !sourceChanging) void refreshSources();
       showError('track', '');
       // Some players acknowledge Play/Pause before publishing the new state.
-      if (typeof wasPlaying === 'boolean' && data.playing !== !wasPlaying) {
+      if (sourceChanging || seekPreview?.confirmUntil ||
+          (typeof wasPlaying === 'boolean' && data.playing !== !wasPlaying)) {
         setTimeout(() => {
-          if (id === trackRequest && !document.hidden) void refreshTrack();
-        }, 500);
+          if (id === trackRequest && !document.hidden) void refreshTrack(undefined, previousTrack, changeUntil);
+        }, sourceChanging || seekPreview ? 300 : 500);
       }
     } catch (error) {
       if (id !== trackRequest) return;
+      sourceChanging = false;
+      showSources();
       showTrack({});
       showError('track', error.message);
     }
@@ -309,12 +475,31 @@ PAGE = """<!doctype html>
     }
   }
 
+  async function refreshSources() {
+    if (readingSources) return;
+    readingSources = true;
+    try {
+      sources = await request('/sessions');
+      if (!pending.playback) showSources();
+      showError('sources', '');
+    } catch (error) {
+      showError('sources', error.message);
+    } finally {
+      readingSources = false;
+    }
+  }
+
   function refresh() { void refreshAudio(); void refreshTrack(); }
   document.addEventListener('visibilitychange', () => {
     updatePositionTimer();
-    if (!document.hidden) refresh();
+    if (!document.hidden) {
+      refresh();
+      void refreshSources();
+    }
   });
   setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+  setInterval(() => { if (!document.hidden) void refreshSources(); }, 15000);
   refresh();
+  void refreshSources();
 </script></html>
 """.replace("@nonce@", NONCE).encode("utf-8")
