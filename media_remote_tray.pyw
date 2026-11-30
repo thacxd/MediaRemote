@@ -1,4 +1,4 @@
-from collections import deque
+from collections import OrderedDict, deque
 import ctypes
 from ctypes import byref, c_float, c_int, c_void_p, POINTER, wintypes as w
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -20,7 +20,8 @@ from remote_page import NONCE, PAGE
 PORT = 8765
 KEYS = {"/previous": 0xB1, "/play": 0xB3, "/next": 0xB0}
 STEPS = {"/down": -2, "/up": 2}
-ART_PATH = re.compile(r"/art/([0-9a-f]{64})")
+ART_PATH = re.compile(r"/art/([0-9a-f]{64})(?:/([0-9a-f]{32}))?")
+CLIENT_ID = re.compile(r"[0-9a-f]{32}")
 SEEK_PATH = re.compile(r"/seek/([0-9a-f]{64})/(-?[0-9]{1,12})")
 VOLUME_PATH = re.compile(r"/volume/([0-9]{1,3})")
 SHARED_IPV4 = ipaddress.IPv4Network("100.64.0.0/10")
@@ -162,6 +163,19 @@ class Server(ThreadingHTTPServer):
     volume_lock = threading.Lock()
     media_key_lock = threading.Lock()
 
+    def __init__(self, *args, **kwargs):
+        self.paused_sessions = OrderedDict()
+        super().__init__(*args, **kwargs)
+
+    def remember_paused(self, client, paused):
+        if paused is None:
+            self.paused_sessions.pop(client, None)
+            return
+        self.paused_sessions[client] = paused
+        self.paused_sessions.move_to_end(client)
+        if len(self.paused_sessions) > 64:
+            self.paused_sessions.popitem(last=False)
+
     def server_bind(self):
         if sys.platform == "win32":
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
@@ -204,9 +218,16 @@ class Handler(BaseHTTPRequestHandler):
         if data:
             self.wfile.write(data)
 
-    def reply_media(self, legacy):
+    def reply_media(self, legacy, paused=None):
         try:
-            metadata = windows_media.query(windows_media.now_playing)
+            if paused is None:
+                metadata = windows_media.query(windows_media.now_playing)
+            else:
+                metadata = windows_media.query(windows_media.now_playing, paused.session)
+                if paused.track is not None and metadata.get("track") != paused.track:
+                    self.reply(409, "The paused media has changed. Choose Follow Windows to switch.")
+                    return
+                metadata.update(playing=False, rate=0, resumePending=True)
         except (OSError, AttributeError):
             if legacy:
                 self.reply(200)
@@ -218,9 +239,10 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.reply(200, json.dumps(metadata), "application/json")
 
-    def reply_art(self, track):
+    def reply_art(self, track, paused=None):
         try:
-            image = windows_media.query(windows_media.artwork, track)
+            args = (track, paused.session) if paused else (track,)
+            image = windows_media.query(windows_media.artwork, *args)
         except (OSError, AttributeError):
             image = None
         if image is None:
@@ -229,20 +251,46 @@ class Handler(BaseHTTPRequestHandler):
             content_type, data = image
             self.reply(200, data, content_type, cache="private, max-age=300")
 
-    def reply_playback(self, command):
+    def reply_playback(self, command, client=None, resume_expected=False):
         try:
             with self.server.media_key_lock:
-                if not windows_media.query(windows_media.send_transport_command, command):
+                paused = self.server.paused_sessions.get(client) if client else None
+                if resume_expected and paused is None:
+                    raise windows_media.PlaybackUnavailable(
+                        "The paused session is no longer available. Choose Follow Windows to switch."
+                    )
+                if command == "/play" and client:
+                    changed = windows_media.query(
+                        windows_media.toggle_for_browser, paused,
+                        lambda session: self.server.remember_paused(client, session),
+                    )
+                else:
+                    args = (command, paused.session) if paused else (command,)
+                    changed = windows_media.query(windows_media.send_transport_command, *args)
+                if not changed:
+                    if paused:
+                        raise windows_media.PlaybackUnavailable("The paused player declined the command.")
                     media_key(KEYS[command])
+                resume_pending = bool(client and client in self.server.paused_sessions)
+        except windows_media.PlaybackUnavailable as error:
+            self.reply(409, str(error))
         except (OSError, AttributeError):
             self.reply(503, "Windows could not confirm the playback command.")
         else:
-            self.reply(204)
+            if command == "/play" and client:
+                self.reply(200, json.dumps({"resumePending": resume_pending}), "application/json")
+            else:
+                self.reply(204)
 
-    def reply_seek(self, track, position):
+    def reply_seek(self, track, position, client, resume_expected):
         try:
             with self.server.media_key_lock:
-                changed = windows_media.query(windows_media.seek, track, int(position))
+                paused = self.server.paused_sessions.get(client)
+                if resume_expected and paused is None:
+                    self.reply(409, "The paused session is no longer available. Choose Follow Windows to switch.")
+                    return
+                args = (track, int(position), paused.session) if paused else (track, int(position))
+                changed = windows_media.query(windows_media.seek, *args)
         except (OSError, AttributeError):
             self.reply(503, "Windows media session unavailable.")
         else:
@@ -273,17 +321,28 @@ class Handler(BaseHTTPRequestHandler):
                      or self.headers.get_all("X-Media-Remote") != ["1"]):
             self.reply(403, "Same-origin requests only.")
             return
+        client = self.headers.get("X-Media-Client", "")
+        client = client if CLIENT_ID.fullmatch(client) else None
+        resume_expected = client is not None and self.headers.get("X-Media-Resume") == "1"
         command = self.path
         if not post and command == "/":
             self.reply(200, PAGE, "text/html; charset=utf-8")
         elif not post and command in ("/track", "/now-playing"):
-            self.reply_media(legacy=command == "/track")
+            paused = self.server.paused_sessions.get(client)
+            if resume_expected and paused is None:
+                self.reply(409, "The paused session is no longer available. Choose Follow Windows to switch.")
+            else:
+                self.reply_media(legacy=command == "/track", paused=paused)
         elif not post and (art := ART_PATH.fullmatch(command)):
-            self.reply_art(art[1])
+            self.reply_art(art[1], self.server.paused_sessions.get(art[2]))
         elif post and command in KEYS:
-            self.reply_playback(command)
+            self.reply_playback(command, client, resume_expected)
+        elif post and command == "/follow-windows" and client:
+            with self.server.media_key_lock:
+                self.server.remember_paused(client, None)
+            self.reply(204)
         elif post and (seek := SEEK_PATH.fullmatch(command)):
-            self.reply_seek(seek[1], seek[2])
+            self.reply_seek(seek[1], seek[2], client, resume_expected)
         elif not post and command in ("/volume", "/audio"):
             self.reply_audio(legacy=command == "/volume")
         elif post and command in STEPS:

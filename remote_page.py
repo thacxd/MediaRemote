@@ -50,6 +50,7 @@ PAGE = """<!doctype html>
     <button class="play" id="play" data-action="/play">Play / Pause</button>
     <button data-action="/next">Next</button>
   </div>
+  <button id="follow-windows" data-action="/follow-windows" hidden>Follow Windows</button>
   <section class="volume" aria-label="Windows volume">
     <div class="volume-title"><label for="volume">Windows volume</label><output id="level">&mdash;</output></div>
     <input id="volume" type="range" min="0" max="100" value="0" disabled>
@@ -64,6 +65,7 @@ PAGE = """<!doctype html>
 <script nonce="@nonce@">
   const byId = id => document.getElementById(id);
   const play = byId('play');
+  const followWindows = byId('follow-windows');
   const seek = byId('seek');
   const volume = byId('volume');
   const mute = byId('mute');
@@ -83,6 +85,19 @@ PAGE = """<!doctype html>
   let artPath = '';
   let artworkRetryAt = 0;
   let positionTimer;
+  let savedPlayback = {};
+  try { savedPlayback = JSON.parse(sessionStorage.getItem('mediaRemotePlayback')) || {}; } catch {}
+  const clientId = savedPlayback.clientId || Array.from(
+    crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')
+  ).join('');
+  let resumePending = savedPlayback.resumePending === true;
+
+  function setResumePending(value) {
+    resumePending = value;
+    followWindows.hidden = !value;
+    try { sessionStorage.setItem('mediaRemotePlayback', JSON.stringify({ clientId, resumePending })); } catch {}
+  }
+  setResumePending(resumePending);
 
   function showError(source, error) {
     errors[source] = error;
@@ -94,9 +109,12 @@ PAGE = """<!doctype html>
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), limit);
     try {
+      const headers = { 'X-Media-Client': clientId };
+      if (command) headers['X-Media-Remote'] = '1';
+      if (resumePending) headers['X-Media-Resume'] = '1';
       const response = await fetch(path, {
         method: command ? 'POST' : 'GET',
-        headers: command ? { 'X-Media-Remote': '1' } : {},
+        headers,
         signal: controller.signal
       });
       if (!response.ok) throw new Error(await response.text() || 'Request failed.');
@@ -141,6 +159,8 @@ PAGE = """<!doctype html>
           else audioDetails(data);
           showError('audio', '');
         }
+        if (path === '/follow-windows') setResumePending(false);
+        if (path === '/play' && typeof data?.resumePending === 'boolean') setResumePending(data.resumePending);
         showError(key, '');
         succeeded = true;
       } catch (error) {
@@ -220,9 +240,10 @@ PAGE = """<!doctype html>
     const details = [data.artist, data.album].filter(Boolean).join(' · ');
     byId('details').textContent = details;
     byId('details').hidden = !details;
-    play.textContent = data.playing == null ? 'Play / Pause' : data.playing ? 'Pause' : 'Play';
+    if (data.resumePending && !resumePending) setResumePending(true);
+    play.textContent = resumePending ? 'Resume' : data.playing == null ? 'Play / Pause' : data.playing ? 'Pause' : 'Play';
 
-    const path = data.artwork && data.track ? '/art/' + data.track : '';
+    const path = data.artwork && data.track ? '/art/' + data.track + '/' + clientId : '';
     if (artPath !== path || (path && artworkRetryAt && performance.now() >= artworkRetryAt)) {
       artPath = path;
       artworkRetryAt = 0;

@@ -1,6 +1,7 @@
 """Read the active Windows media session for the browser remote."""
 
 import asyncio
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
@@ -13,6 +14,15 @@ TRANSPORT_COMMANDS = {
     "/next": ("is_next_enabled", "try_skip_next_async"),
     "/previous": ("is_previous_enabled", "try_skip_previous_async"),
 }
+
+@dataclass(frozen=True)
+class PausedSession:
+    session: object
+    track: str | None
+
+
+class PlaybackUnavailable(Exception):
+    pass
 
 
 async def wait_for(operation):
@@ -93,8 +103,9 @@ def playback_details(session):
     }
 
 
-async def now_playing():
-    session = await current_session()
+async def now_playing(session=None):
+    if session is None:
+        session = await current_session()
     if session is None:
         return {}
 
@@ -112,8 +123,9 @@ async def now_playing():
     return info
 
 
-async def artwork(track):
-    session = await current_session()
+async def artwork(track, session=None):
+    if session is None:
+        session = await current_session()
     if session is None:
         return None
     info, thumbnail = await track_details(session)
@@ -157,11 +169,15 @@ def artwork_type(data):
     return None
 
 
-async def send_transport_command(command):
-    try:
-        session = await current_session()
-        if session is None:
+async def send_transport_command(command, session=None):
+    if session is None:
+        try:
+            session = await current_session()
+        except (OSError, AttributeError):
             return False
+    if session is None:
+        return False
+    try:
         playback = session.get_playback_info()
         capability, method = TRANSPORT_COMMANDS[command]
         if command == "/play" and not playback.controls.is_play_pause_toggle_enabled:
@@ -177,8 +193,60 @@ async def send_transport_command(command):
     return await wait_for(getattr(session, method)())
 
 
-async def seek(track, position):
-    session = await current_session()
+async def toggle_for_browser(paused, remember):
+    if paused is not None:
+        session = paused.session
+        if paused.track is not None:
+            try:
+                info, _ = await track_details(session)
+            except (OSError, AttributeError) as error:
+                raise PlaybackUnavailable("The paused media is unavailable. Choose Follow Windows to switch.") from error
+            if info["track"] != paused.track:
+                raise PlaybackUnavailable("The paused media has changed. Choose Follow Windows to switch.")
+        playback = session.get_playback_info()
+        controls = playback.controls
+        status = playback.playback_status.name
+        if controls.is_play_enabled:
+            changed = await wait_for(session.try_play_async())
+        elif status in ("PAUSED", "STOPPED") and controls.is_play_pause_toggle_enabled:
+            changed = await wait_for(session.try_toggle_play_pause_async())
+        else:
+            changed = status == "PLAYING"
+        if not changed:
+            raise PlaybackUnavailable("The paused player could not resume. Choose Follow Windows to switch.")
+        remember(None)
+        return True
+
+    try:
+        session = await current_session()
+        playback = session.get_playback_info() if session is not None else None
+    except (OSError, AttributeError):
+        return False
+    if session is None:
+        return False
+    if playback.playback_status.name != "PLAYING":
+        return await send_transport_command("/play", session)
+
+    controls = playback.controls
+    if not controls.is_pause_enabled and not controls.is_play_pause_toggle_enabled:
+        raise PlaybackUnavailable("This player does not expose a pause command.")
+    try:
+        info, _ = await track_details(session)
+        track = info["track"]
+    except (OSError, AttributeError):
+        track = None
+    # Keep the exact session even if Windows changes its active session during Pause.
+    remember(PausedSession(session, track))
+    command = session.try_pause_async if controls.is_pause_enabled else session.try_toggle_play_pause_async
+    if not await wait_for(command()):
+        remember(None)
+        raise PlaybackUnavailable("The active player declined the pause command.")
+    return True
+
+
+async def seek(track, position, session=None):
+    if session is None:
+        session = await current_session()
     if session is None:
         return False
     info, _ = await track_details(session)
