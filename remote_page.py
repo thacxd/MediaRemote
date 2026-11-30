@@ -7,39 +7,44 @@ NONCE = secrets.token_urlsafe(16)
 PAGE = """<!doctype html>
 <html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#101615">
+<meta name="theme-color" content="#171419">
 <title>MediaRemote</title>
 <style nonce="@nonce@">
   :root {
-    color-scheme:dark; background:#101615; color:#f5f8f6;
+    color-scheme:dark; background:#171419; color:#fcf9fb;
     font:16px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
-    --muted:#a9bbb4; --accent:#b9f2cc; --surface:#192522; --line:#344842;
+    --muted:#c1b7c0; --accent:#ff5877; --surface:#272127; --line:#51424e;
+    --safe-top:env(safe-area-inset-top, 0px); --safe-bottom:env(safe-area-inset-bottom, 0px);
   }
   * { box-sizing:border-box }
-  body { margin:0; min-height:100dvh; background:radial-gradient(ellipse at top,#23382f,#101615 75%) }
+  body {
+    margin:0; min-height:100svh;
+    background:radial-gradient(140% 80% at 20% 0%,#392530,#211a22 56%,#171419 100%);
+  }
   main {
     max-width:458px; margin:auto;
-    padding:calc(20px + env(safe-area-inset-top)) 24px calc(20px + env(safe-area-inset-bottom));
+    padding:calc(14px + var(--safe-top)) 22px calc(12px + var(--safe-bottom));
   }
-  h1 { margin:0; font-size:17px; font-weight:700; letter-spacing:.01em }
+  h1 { margin:0; font-size:17px; font-weight:700; letter-spacing:-.025em }
   [hidden] { display:none !important }
-  .top { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:18px }
+  .top { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:12px }
   .source { display:grid; gap:4px; min-width:0; width:56%; color:var(--muted); font-size:12px }
   select {
     width:100%; min-height:44px; padding:0 8px; border:1px solid var(--line);
-    border-radius:12px; background:var(--surface); color:#f5f8f6; font:inherit; font-size:16px; text-overflow:ellipsis;
+    border-radius:12px; background:var(--surface); color:inherit; font:inherit; font-size:16px; text-overflow:ellipsis;
   }
   .cover {
-    position:relative; display:grid; place-items:center; margin:0 auto 20px;
-    width:min(100%, min(380px, 45vh)); aspect-ratio:1; overflow:hidden;
-    background:linear-gradient(145deg,#456955,#253c35 66%,#172621);
-    border-radius:20px; color:#b4d7c6; box-shadow:0 18px 40px #080d0bb0;
+    position:relative; display:grid; place-items:center; margin:0 auto 14px;
+    width:min(100%, 380px, max(112px, calc(100svh - 395px - var(--safe-top) - var(--safe-bottom))));
+    aspect-ratio:1; overflow:hidden;
+    background:linear-gradient(145deg,#694651,#402c3c 64%,#302431);
+    border-radius:12px; color:#e2b3c5; box-shadow:0 16px 38px #0e0913a3;
     font-size:clamp(42px,13vw,84px);
   }
   .cover img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover }
-  #title, #details { margin:0; overflow-wrap:anywhere }
-  #title { font-size:clamp(23px,6vw,32px); line-height:1.13; letter-spacing:-.025em }
-  #details { margin-top:7px; color:var(--muted); line-height:1.35 }
+  #title, #details { margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  #title { font-size:clamp(23px,6.3vw,30px); line-height:1.1; letter-spacing:-.04em }
+  #details { margin-top:4px; color:var(--muted); font-size:15px; line-height:1.25 }
   button {
     min-height:44px; padding:0 14px; border:1px solid var(--line); border-radius:99px;
     background:var(--surface); color:inherit; font:inherit; touch-action:manipulation;
@@ -47,9 +52,9 @@ PAGE = """<!doctype html>
   button:active { filter:brightness(1.25) }
   button:disabled, input:disabled { opacity:.55 }
   :focus-visible { outline:2px solid var(--accent); outline-offset:3px }
-  .transport { display:flex; justify-content:center; align-items:center; gap:27px; margin:16px 0 21px }
-  .transport button { display:grid; place-items:center; width:54px; height:54px; padding:0 }
-  .transport .play { width:68px; height:68px; border:0; background:var(--accent); color:#10291c }
+  .transport { display:flex; justify-content:center; align-items:center; gap:24px; margin:8px 0 12px }
+  .transport button { display:grid; place-items:center; width:50px; height:50px; padding:0; background:transparent; border-color:transparent }
+  .transport .play { width:58px; height:58px; border:0; background:#faeef3; color:#271923 }
   .glyph { display:block; width:24px; height:24px; position:relative }
   .glyph::before { content:""; position:absolute; inset:2px; background:currentColor }
   .glyph-play::before { clip-path:polygon(25% 0,100% 50%,25% 100%) }
@@ -58,13 +63,15 @@ PAGE = """<!doctype html>
   .glyph-prev { transform:scaleX(-1) }
   .times, .volume-title { display:flex; justify-content:space-between; align-items:center; gap:8px }
   .times, output { color:var(--muted); font-size:13px; font-variant-numeric:tabular-nums }
-  #timeline { margin-top:14px }
-  .volume { padding:14px 16px 12px; border:1px solid var(--line); border-radius:18px; background:#192522 }
+  #timeline { margin-top:8px }
+  .volume { padding:9px 10px 8px; border:1px solid var(--line); border-radius:16px; background:var(--surface) }
   .volume-title { font-size:14px; font-weight:600 }
   .volume-buttons { display:flex; gap:7px }
-  .volume-buttons button { flex:1; font-size:14px }
+  .volume-buttons button { flex:1; font-size:14px; background:#372d37; border-color:transparent }
   progress, input[type=range] { width:100%; margin:0; accent-color:var(--accent) }
-  input[type=range] { height:36px; display:block }
+  input[type=range] { height:32px; display:block }
+  #seek { touch-action:pan-y }
+  #seek:active { cursor:grabbing }
   progress { height:8px; margin:15px 0 12px; display:block }
   #message { color:#ffbdad; margin:12px 0 0; font-size:14px; overflow-wrap:anywhere }
   #message:empty { display:none }
@@ -123,6 +130,8 @@ PAGE = """<!doctype html>
   let artPath = '';
   let artworkRetryAt = 0;
   let positionTimer;
+  let seekTrack;
+  let seekPreview;
   let savedPlayback = {};
   try { savedPlayback = JSON.parse(sessionStorage.getItem('mediaRemotePlayback')) || {}; } catch {}
   const clientId = savedPlayback.clientId || Array.from(
@@ -215,7 +224,7 @@ PAGE = """<!doctype html>
     mute.textContent = data.muted ? 'Unmute' : 'Mute';
   }
 
-  function queue(key, path, nextSource) {
+  function queue(key, path, { nextSource, seekIntent } = {}) {
     const deadline = performance.now() + 4000;
     pending[key]++;
     if (key === 'playback') {
@@ -227,6 +236,9 @@ PAGE = """<!doctype html>
       let succeeded = false;
       try {
         const data = await request(path, true, deadline - performance.now());
+        if (seekIntent && seekPreview === seekIntent) {
+          seekIntent.confirmUntil = performance.now() + 1400;
+        }
         if (key === 'volume') {
           if (typeof data === 'string') showVolume(Number(data));
           else audioDetails(data);
@@ -241,6 +253,10 @@ PAGE = """<!doctype html>
         showError(key, '');
         succeeded = true;
       } catch (error) {
+        if (seekIntent && seekPreview === seekIntent) {
+          seekPreview = undefined;
+          drawPosition();
+        }
         showError(key, error.message);
       } finally {
         pending[key]--;
@@ -263,7 +279,7 @@ PAGE = """<!doctype html>
     });
   }
 
-  sourcePicker.addEventListener('change', () => queue('playback', '/select-source', sourcePicker.value));
+  sourcePicker.addEventListener('change', () => queue('playback', '/select-source', { nextSource: sourcePicker.value }));
   sourcePicker.addEventListener('focus', () => { void refreshSources(); });
 
   volume.addEventListener('input', () => {
@@ -275,12 +291,29 @@ PAGE = """<!doctype html>
     queue('volume', '/volume/' + volume.value);
   });
   volume.addEventListener('pointercancel', () => { editing.volume = false; void refreshAudio(); });
-  seek.addEventListener('input', () => { editing.seek = true; drawPosition(); });
+  function beginSeek() {
+    if (!editing.seek) seekTrack = state.track;
+    editing.seek = true;
+    drawPosition();
+  }
+  seek.addEventListener('pointerdown', beginSeek);
+  seek.addEventListener('input', beginSeek);
   seek.addEventListener('change', () => {
-    if (editing.seek && !seek.hidden) queue('playback', '/seek/' + state.track + '/' + Number(seek.value) * 1000);
+    if (editing.seek && !seek.hidden && seekTrack === state.track) {
+      const position = Number(seek.value);
+      seekPreview = { track: seekTrack, position, startedAt: performance.now(), confirmUntil: 0 };
+      queue('playback', '/seek/' + seekTrack + '/' + position * 1000, { seekIntent: seekPreview });
+    }
     editing.seek = false;
+    drawPosition();
   });
   seek.addEventListener('pointercancel', () => { editing.seek = false; drawPosition(); });
+  seek.addEventListener('pointerup', () => {
+    requestAnimationFrame(() => {
+      editing.seek = false;
+      drawPosition();
+    });
+  });
   artwork.addEventListener('load', () => { artwork.hidden = false; });
   artwork.addEventListener('error', () => {
     artwork.hidden = true;
@@ -297,13 +330,15 @@ PAGE = """<!doctype html>
   function drawPosition() {
     if (timeline.hidden) return;
     const duration = state.end - state.start;
-    const position = editing.seek ? Number(seek.value) :
-      state.position + (performance.now() - observed) / 1000 * state.rate;
+    const now = performance.now();
+    const position = editing.seek ? Number(seek.value) : seekPreview ?
+      seekPreview.position + (now - seekPreview.startedAt) / 1000 * state.rate :
+      state.position + (now - observed) / 1000 * state.rate;
     const elapsed = Math.max(0, Math.min(duration, position - state.start));
     if (seek.hidden) {
       progress.value = elapsed;
     } else {
-      if (!editing.seek && !pending.playback) seek.value = Math.round(elapsed + state.start);
+      if (!editing.seek && (!pending.playback || seekPreview)) seek.value = Math.round(elapsed + state.start);
       seek.setAttribute('aria-valuetext', secondsLabel(Number(seek.value) - state.start));
     }
     elapsedTime.textContent = secondsLabel(elapsed);
@@ -318,8 +353,16 @@ PAGE = """<!doctype html>
 
   function showTrack(data) {
     if (state.track !== data.track) editing.seek = false;
+    const now = performance.now();
+    if (seekPreview) {
+      const predicted = seekPreview.position + (now - seekPreview.startedAt) / 1000 * data.rate;
+      if (seekPreview.track !== data.track || !Number.isFinite(data.position) ||
+          (seekPreview.confirmUntil && (now >= seekPreview.confirmUntil || Math.abs(data.position - predicted) <= 1.5))) {
+        seekPreview = undefined;
+      }
+    }
     state = data;
-    observed = performance.now();
+    observed = now;
     byId('title').textContent = data.title || 'No track information';
     const details = [data.artist, data.album].filter(Boolean).join(' · ');
     byId('details').textContent = details;
@@ -367,10 +410,10 @@ PAGE = """<!doctype html>
       showTrack(data);
       showError('track', '');
       // Some players acknowledge Play/Pause before publishing the new state.
-      if (typeof wasPlaying === 'boolean' && data.playing !== !wasPlaying) {
+      if (seekPreview?.confirmUntil || (typeof wasPlaying === 'boolean' && data.playing !== !wasPlaying)) {
         setTimeout(() => {
           if (id === trackRequest && !document.hidden) void refreshTrack();
-        }, 500);
+        }, seekPreview ? 300 : 500);
       }
     } catch (error) {
       if (id !== trackRequest) return;
