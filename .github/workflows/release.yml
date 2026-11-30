@@ -33,6 +33,8 @@ jobs:
           python -m pip install -r requirements-build.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python build_exe.py
+      - name: Check Settings layout
+        run: python -m unittest discover -s .github -p test_settings_layout.py
       - name: Check the executable and tray settings
         shell: pwsh
         run: |
