@@ -17,9 +17,15 @@ PAGE = """<!doctype html>
     --safe-top:env(safe-area-inset-top, 0px); --safe-bottom:env(safe-area-inset-bottom, 0px);
   }
   * { box-sizing:border-box }
+  :root, .remote-viewport { scrollbar-width:none }
+  :root::-webkit-scrollbar, .remote-viewport::-webkit-scrollbar { display:none; width:0; height:0 }
   body {
     margin:0; min-height:100svh;
     background:radial-gradient(140% 80% at 20% 0%,#392530,#211a22 56%,#171419 100%);
+  }
+  .standalone, .standalone body { height:100%; overflow:hidden }
+  .standalone .remote-viewport {
+    position:fixed; inset:0; overflow:auto; overscroll-behavior:contain;
   }
   main {
     max-width:458px; margin:auto;
@@ -27,18 +33,22 @@ PAGE = """<!doctype html>
   }
   h1 { margin:0; font-size:17px; font-weight:700; letter-spacing:-.025em }
   [hidden] { display:none !important }
-  .top { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:12px }
+  .top { margin-bottom:12px }
   .source {
-    display:grid; grid-template-columns:minmax(0, 1fr); gap:4px; min-width:0; width:56%;
-    color:var(--muted); font-size:12px; overflow:hidden;
+    position:relative; display:grid; grid-template-columns:auto minmax(0, 1fr) 8px;
+    align-items:center; gap:11px; min-height:44px; padding:0 14px; margin-bottom:5px;
+    border:1px solid var(--line); border-radius:99px; background:var(--surface);
+    color:var(--muted); font-size:14px; touch-action:manipulation;
   }
-  select {
-    width:100%; min-width:0; min-height:44px; padding:0 8px; border:1px solid var(--line);
-    border-radius:12px; background:var(--surface); color:inherit; font:inherit; font-size:16px; text-overflow:ellipsis;
+  .source::after {
+    content:""; width:7px; height:7px; border:solid currentColor; border-width:0 1.5px 1.5px 0;
+    transform:translateY(-2px) rotate(45deg);
   }
+  .source-value { color:#fcf9fb; text-align:right; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  .source select { position:absolute; inset:0; width:100%; height:100%; opacity:0; font-size:16px; cursor:pointer }
   .cover {
     position:relative; display:grid; place-items:center; margin:0 auto 14px;
-    width:min(100%, 380px, max(112px, calc(100svh - 395px - var(--safe-top) - var(--safe-bottom))));
+    width:min(100%, 380px, max(92px, calc(100svh - 405px - var(--safe-top) - var(--safe-bottom))));
     aspect-ratio:1; overflow:hidden;
     background:linear-gradient(145deg,#694651,#402c3c 64%,#302431);
     border-radius:12px; color:#e2b3c5; box-shadow:0 16px 38px #0e0913a3;
@@ -55,7 +65,7 @@ PAGE = """<!doctype html>
   button:active { filter:brightness(1.25) }
   button:disabled, input:disabled { opacity:.55 }
   :focus-visible { outline:2px solid var(--accent); outline-offset:3px }
-  select:focus-visible { outline-offset:-2px }
+  .source:focus-within { outline:2px solid var(--accent); outline-offset:3px }
   .transport { display:flex; justify-content:center; align-items:center; gap:24px; margin:8px 0 12px }
   .transport button { display:grid; place-items:center; width:50px; height:50px; padding:0; background:transparent; border-color:transparent }
   .transport .play { width:58px; height:58px; border:0; background:#faeef3; color:#271923 }
@@ -80,10 +90,10 @@ PAGE = """<!doctype html>
   #message { color:#ffbdad; margin:12px 0 0; font-size:14px; overflow-wrap:anywhere }
   #message:empty { display:none }
 </style>
+<div class="remote-viewport">
 <main>
   <header class="top">
     <h1>MediaRemote</h1>
-    <label class="source" for="source">Media source<select id="source"><option value="">Automatic</option></select></label>
   </header>
   <section class="media" aria-label="Now playing">
     <div class="cover" aria-hidden="true"><span>&#9835;</span><img id="artwork" alt="" hidden></div>
@@ -99,6 +109,10 @@ PAGE = """<!doctype html>
     <button class="play" id="play" data-action="/play" aria-label="Play / Pause"><span id="play-glyph" class="glyph glyph-play" aria-hidden="true"></span></button>
     <button data-action="/next" aria-label="Next"><span class="glyph glyph-next" aria-hidden="true"></span></button>
   </div>
+  <label class="source" for="source">
+    Media source<span class="source-value" id="source-value" aria-hidden="true">Automatic</span>
+    <select id="source"><option value="">Automatic</option></select>
+  </label>
   <section class="volume" aria-label="Windows volume">
     <div class="volume-title"><label for="volume">Windows volume</label><output id="level">&mdash;</output></div>
     <input id="volume" type="range" min="0" max="100" value="0" disabled>
@@ -110,11 +124,16 @@ PAGE = """<!doctype html>
   </section>
   <p id="message" role="status"></p>
 </main>
+</div>
 <script nonce="@nonce@">
+  if (navigator.standalone || matchMedia('(display-mode: standalone)').matches) {
+    document.documentElement.classList.add('standalone');
+  }
   const byId = id => document.getElementById(id);
   const play = byId('play');
   const playGlyph = byId('play-glyph');
   const sourcePicker = byId('source');
+  const sourceValue = byId('source-value');
   const transportButtons = document.querySelectorAll('.transport button');
   const seek = byId('seek');
   const volume = byId('volume');
@@ -153,27 +172,27 @@ PAGE = """<!doctype html>
   function showSources() {
     const value = !selectedSource && resumePending ? 'paused' : selectedSource;
     const signature = JSON.stringify([sources, value, sourceChanging]);
-    if (signature === renderedSources) {
-      if (sourcePicker.value !== value) sourcePicker.value = value;
-      return;
+    if (signature !== renderedSources) {
+      renderedSources = signature;
+      const options = [new Option('Automatic', '')];
+      if (value === 'paused') {
+        const paused = new Option('Paused session', 'paused');
+        paused.disabled = true;
+        options.push(paused);
+      }
+      for (const { id, app, title } of sources) {
+        options.push(new Option(title ? app + ' · ' + title : app, id));
+      }
+      if (selectedSource && !sources.some(({ id }) => id === selectedSource)) {
+        const missing = new Option(sourceChanging ? 'Changing track…' : 'Unavailable session', selectedSource);
+        missing.disabled = true;
+        options.push(missing);
+      }
+      sourcePicker.replaceChildren(...options);
     }
-    renderedSources = signature;
-    const options = [new Option('Automatic', '')];
-    if (value === 'paused') {
-      const paused = new Option('Paused session', 'paused');
-      paused.disabled = true;
-      options.push(paused);
-    }
-    for (const { id, app, title } of sources) {
-      options.push(new Option(title ? app + ' · ' + title : app, id));
-    }
-    if (selectedSource && !sources.some(({ id }) => id === selectedSource)) {
-      const missing = new Option(sourceChanging ? 'Changing track…' : 'Unavailable session', selectedSource);
-      missing.disabled = true;
-      options.push(missing);
-    }
-    sourcePicker.replaceChildren(...options);
-    sourcePicker.value = value;
+    if (sourcePicker.value !== value) sourcePicker.value = value;
+    const label = sourcePicker.selectedOptions[0]?.textContent || 'Automatic';
+    if (sourceValue.textContent !== label) sourceValue.textContent = label;
   }
 
   function setResumePending(value) {
