@@ -8,7 +8,11 @@ import math
 
 
 MAX_ART_BYTES = 2 * 1024 * 1024
-ART_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp"}
+TRANSPORT_COMMANDS = {
+    "/play": ("is_play_pause_toggle_enabled", "try_toggle_play_pause_async"),
+    "/next": ("is_next_enabled", "try_skip_next_async"),
+    "/previous": ("is_previous_enabled", "try_skip_previous_async"),
+}
 
 
 async def wait_for(operation):
@@ -45,15 +49,23 @@ async def track_details(session):
     }
     identity = [session.source_app_user_model_id, *info.values(), properties.track_number]
     info["track"] = sha256(json.dumps(identity).encode()).hexdigest()
-    return info, properties.thumbnail
+    try:
+        thumbnail = properties.thumbnail
+    except OSError:
+        thumbnail = None
+    return info, thumbnail
 
 
 def playback_details(session):
     playback = session.get_playback_info()
-    playing = playback.playback_status.name == "PLAYING"
+    status = playback.playback_status.name
+    playing = {"PLAYING": True, "PAUSED": False, "STOPPED": False}.get(status)
     rate = playback.playback_rate
     rate = rate if rate is not None and math.isfinite(rate) else 1
-    timeline = session.get_timeline_properties()
+    try:
+        timeline = session.get_timeline_properties()
+    except OSError:
+        return {"playing": playing}
     start = timeline.start_time.total_seconds()
     end = timeline.end_time.total_seconds()
     if end <= start:
@@ -101,8 +113,6 @@ async def now_playing():
 
 
 async def artwork(track):
-    from winrt.windows.storage.streams import DataReader
-
     session = await current_session()
     if session is None:
         return None
@@ -111,31 +121,60 @@ async def artwork(track):
         return None
     stream = await wait_for(thumbnail.open_read_async())
     try:
-        size = stream.size
-        content_type = stream.content_type.lower()
-        if not 0 < size <= MAX_ART_BYTES or content_type not in ART_TYPES:
+        data = await read_artwork(stream)
+        if data is None:
             return None
-        reader = DataReader(stream.get_input_stream_at(0))
-        try:
-            if await wait_for(reader.load_async(size)) != size:
-                return None
-            data = bytearray(size)
-            reader.read_bytes(data)
-            return content_type, bytes(data)
-        finally:
-            reader.close()
+        content_type = artwork_type(data)
+        if content_type:
+            return content_type, data
     finally:
         stream.close()
 
 
-async def toggle_playback():
+async def read_artwork(stream):
+    from winrt.windows.storage.streams import DataReader
+
+    size = stream.size
+    if not 0 < size <= MAX_ART_BYTES:
+        return None
+    with DataReader(stream.get_input_stream_at(0)) as reader:
+        if await wait_for(reader.load_async(size)) != size:
+            return None
+        data = bytearray(size)
+        reader.read_bytes(data)
+        return bytes(data)
+
+
+def artwork_type(data):
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+async def send_transport_command(command):
     try:
         session = await current_session()
-        if session is None or not session.get_playback_info().controls.is_play_pause_toggle_enabled:
+        if session is None:
+            return False
+        playback = session.get_playback_info()
+        capability, method = TRANSPORT_COMMANDS[command]
+        if command == "/play" and not playback.controls.is_play_pause_toggle_enabled:
+            status = playback.playback_status.name
+            if status == "PLAYING":
+                capability, method = "is_pause_enabled", "try_pause_async"
+            elif status in ("PAUSED", "STOPPED"):
+                capability, method = "is_play_enabled", "try_play_async"
+        if not getattr(playback.controls, capability):
             return False
     except (OSError, AttributeError):
         return False
-    return await wait_for(session.try_toggle_play_pause_async())
+    return await wait_for(getattr(session, method)())
 
 
 async def seek(track, position):

@@ -128,12 +128,13 @@ def audio_state(step=0, *, level=None, toggle_mute=False):
         check(activate(device, byref(VOLUME_IID), 23, None, byref(endpoint)))
         scalar = c_float()
         read = method(endpoint, 9, w.LONG, POINTER(c_float))
-        check(read(endpoint, byref(scalar)))
-        if step or level is not None:
-            target = level if level is not None else max(0, min(100, round(scalar.value * 100) + step))
-            write = method(endpoint, 7, w.LONG, c_float, c_void_p)
-            check(write(endpoint, target / 100, None))
+        if step:
             check(read(endpoint, byref(scalar)))
+            level = max(0, min(100, round(scalar.value * 100) + step))
+        if level is not None:
+            write = method(endpoint, 7, w.LONG, c_float, c_void_p)
+            check(write(endpoint, level / 100, None))
+        check(read(endpoint, byref(scalar)))
         muted = w.BOOL()
         get_mute = method(endpoint, 15, w.LONG, POINTER(w.BOOL))
         check(get_mute(endpoint, byref(muted)))
@@ -172,7 +173,7 @@ class Server(ThreadingHTTPServer):
             return False
         try:
             subnet = local_subnets().get(request.getsockname()[0])
-        except OSError:
+        except (OSError, ValueError):
             return False
         return subnet is not None and address in subnet
 
@@ -231,7 +232,7 @@ class Handler(BaseHTTPRequestHandler):
     def reply_playback(self, command):
         try:
             with self.server.media_key_lock:
-                if command != "/play" or not windows_media.query(windows_media.toggle_playback):
+                if not windows_media.query(windows_media.send_transport_command, command):
                     media_key(KEYS[command])
         except (OSError, AttributeError):
             self.reply(503, "Windows could not confirm the playback command.")

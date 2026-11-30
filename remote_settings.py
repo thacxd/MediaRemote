@@ -1,5 +1,6 @@
 """Local settings window for the Windows tray application."""
 
+from io import BytesIO
 import tkinter as tk
 from tkinter import messagebox, ttk
 
@@ -68,6 +69,7 @@ class SettingsWindow(tk.Toplevel):
 
     def draw_qr(self, event=None):
         self.code.delete("all")
+        self.qr_image = None
         url = self.url.get()
         if not url:
             self.code.grid_remove()
@@ -78,15 +80,12 @@ class SettingsWindow(tk.Toplevel):
         scale = 5
         border = 4
         width, height = qr.symbol_size(scale=scale, border=border)
+        buffer = BytesIO()
+        qr.save(buffer, kind="png", scale=scale, border=border)
+        self.qr_image = tk.PhotoImage(master=self, data=buffer.getvalue(), format="png")
         self.code.configure(width=width, height=height, background="white")
         self.code.grid()
-        for y, row in enumerate(qr.matrix, border):
-            for x, dark in enumerate(row, border):
-                if dark:
-                    self.code.create_rectangle(
-                        x * scale, y * scale, (x + 1) * scale, (y + 1) * scale,
-                        fill="black", width=0,
-                    )
+        self.code.create_image(0, 0, anchor="nw", image=self.qr_image)
         self.connection.configure(text="Scan on the same network. Add the phone's Wi-Fi IP below first.")
 
     def copy_url(self):
