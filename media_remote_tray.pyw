@@ -397,7 +397,57 @@ def winapi(dll, name, result, *args):
     return function
 
 
-def tray():
+def create_tray_icon(user):
+    # A white play symbol on a blue badge, with transparent corners.
+    rows = (
+        "...##########...",
+        "..############..",
+        ".##############.",
+        "################",
+        "#####*##########",
+        "#####***########",
+        "#####*****######",
+        "#####*******####",
+        "#####*******####",
+        "#####*****######",
+        "#####***########",
+        "#####*##########",
+        "################",
+        ".##############.",
+        "..############..",
+        "...##########...",
+    )
+    colors = {".": bytes(4), "#": bytes.fromhex("e8 62 4a ff"), "*": bytes.fromhex("ff ff ff ff")}
+    pixels = b"".join(colors[pixel] for row in reversed(rows) for pixel in row)
+    mask = b"".join(
+        struct.pack(">Hxx", sum(1 << (15 - x) for x, pixel in enumerate(row) if pixel == "."))
+        for row in reversed(rows)
+    )
+    # The resource stores a bottom-up color bitmap followed by a 1-bit mask.
+    header = struct.pack("<IiiHHIIiiII", 40, 16, 32, 1, 32, 0, len(pixels), 0, 0, 0, 0)
+    data = ctypes.create_string_buffer(header + pixels + mask)
+    create = winapi(user, "CreateIconFromResourceEx", w.HICON, c_void_p, w.DWORD, w.BOOL,
+                    w.DWORD, c_int, c_int, w.UINT)
+    return create(data, len(header) + len(pixels) + len(mask), True, 0x00030000, 0, 0, 0)
+
+
+def tray_tooltip(allowed_ips):
+    if not allowed_ips:
+        return "Media Remote\nNo IPs allowed"
+    try:
+        subnets = local_subnets()
+    except (OSError, ValueError):
+        return "Media Remote\nLocal IP unavailable"
+    hosts = sorted(host for host, subnet in subnets.items() if any(peer in subnet for peer in allowed_ips))
+    lan_hosts = [host for host in hosts if not ipaddress.IPv4Address(host).is_loopback]
+    if lan_hosts:
+        return "\n".join(["Media Remote"] + [f"http://{host}:{PORT}" for host in lan_hosts[:3]])
+    if hosts:
+        return f"Media Remote (PC only)\nhttp://{hosts[0]}:{PORT}"
+    return "Media Remote\nNo local IP matches the whitelist"
+
+
+def tray(allowed_ips):
     user = ctypes.windll.user32
     proc_type = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
 
@@ -425,7 +475,9 @@ def tray():
                     w.DWORD, c_int, c_int, c_int, c_int, w.HWND, w.HMENU, w.HINSTANCE, c_void_p)
     default = winapi(user, "DefWindowProcW", ctypes.c_ssize_t, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
     destroy = winapi(user, "DestroyWindow", w.BOOL, w.HWND)
-    load_icon = winapi(user, "LoadIconW", w.HICON, w.HINSTANCE, c_void_p)
+    destroy_icon = winapi(user, "DestroyIcon", w.BOOL, w.HICON)
+    set_timer = winapi(user, "SetTimer", ctypes.c_size_t, w.HWND, ctypes.c_size_t, w.UINT, c_void_p)
+    kill_timer = winapi(user, "KillTimer", w.BOOL, w.HWND, ctypes.c_size_t)
     get_message = winapi(user, "GetMessageW", w.BOOL, POINTER(w.MSG), w.HWND, w.UINT, w.UINT)
     dispatch = winapi(user, "DispatchMessageW", ctypes.c_ssize_t, POINTER(w.MSG))
     post = winapi(user, "PostMessageW", w.BOOL, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
@@ -441,11 +493,11 @@ def tray():
     taskbar_created = register_message("TaskbarCreated")
     icon = IconData()
     icon.size, icon.id, icon.flags, icon.callback = ctypes.sizeof(icon), 1, 7, 0x8001
-    icon.icon, icon.tip = load_icon(None, 32512), "Media Remote"
     menu = new_menu()
     if not menu:
         raise OSError("Could not create the tray menu.")
     window = None
+    timer = 0
 
     @proc_type
     def on_message(hwnd, message, wp, lp):
@@ -458,7 +510,15 @@ def tray():
                 if choice == 1:
                     quit_loop(0)
             return 0
+        if message == 0x113 and wp == 1:  # WM_TIMER
+            tip = tray_tooltip(allowed_ips)
+            if tip != icon.tip:
+                previous_tip, icon.tip = icon.tip, tip
+                if not notify(1, byref(icon)):  # NIM_MODIFY
+                    icon.tip = previous_tip
+            return 0
         if taskbar_created and message == taskbar_created and icon.window:
+            icon.tip = tray_tooltip(allowed_ips)
             notify(0, byref(icon))  # Restore the icon after Explorer restarts.
             return 0
         if message == 0x10:  # WM_CLOSE
@@ -467,6 +527,9 @@ def tray():
         return default(hwnd, message, wp, lp)
 
     try:
+        icon.icon = create_tray_icon(user)
+        if not icon.icon:
+            raise OSError("Could not create the tray icon.")
         if not append(menu, 0, 1, "Exit"):
             raise OSError("Could not add Exit to the tray menu.")
         window_class = WindowClass()
@@ -479,8 +542,11 @@ def tray():
         if not window:
             raise OSError("Could not create the tray window.")
         icon.window = window
+        icon.tip = tray_tooltip(allowed_ips)
         if not notify(0, byref(icon)):  # NIM_ADD
             raise OSError("Could not add the tray icon.")
+        if allowed_ips:
+            timer = set_timer(window, 1, 5000, None)
         message = w.MSG()
         while True:
             result = get_message(byref(message), None, 0, 0)
@@ -490,9 +556,13 @@ def tray():
                 raise OSError("The tray message loop failed.")
             dispatch(byref(message))
     finally:
+        if timer:
+            kill_timer(window, 1)
         if window:
             notify(2, byref(icon))  # NIM_DELETE
             destroy(window)
+        if icon.icon:
+            destroy_icon(icon.icon)
         destroy_menu(menu)
 
 
@@ -505,7 +575,7 @@ def main():
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
-            tray()
+            tray(allowed_ips)
         finally:
             server.shutdown()
             worker.join()

@@ -9,8 +9,8 @@ MediaRemote runs in the Windows system tray and serves a small remote on your lo
 1. On your Windows PC, download [`media_remote_tray.pyw`](./media_remote_tray.pyw). If Python isn’t installed, install Python 3 first.
 2. Create `config.json` beside the script and add your phone's Wi-Fi IPv4 address as shown below.
 3. Double-click the script. The Media Remote icon appears in the system tray.
-4. Run `ipconfig` on the PC and find the **IPv4 Address** for your active Wi-Fi or Ethernet adapter.
-5. On a phone connected to the same local network, open `http://<PC-IPv4-address>:8765`. For example, if your PC’s address is `192.168.1.23`, open `http://192.168.1.23:8765`.
+4. Hover over the blue play icon in the Windows system tray to see the PC’s connection URL.
+5. On a phone connected to the same local network, open the URL shown, such as `http://192.168.1.23:8765`.
 
 ## IP whitelist
 
