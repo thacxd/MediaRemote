@@ -397,7 +397,7 @@ def winapi(dll, name, result, *args):
     return function
 
 
-def create_tray_icon(user):
+def tray_icon_resource():
     # A white play symbol on a blue badge, with transparent corners.
     rows = (
         "...##########...",
@@ -425,10 +425,15 @@ def create_tray_icon(user):
     )
     # The resource stores a bottom-up color bitmap followed by a 1-bit mask.
     header = struct.pack("<IiiHHIIiiII", 40, 16, 32, 1, 32, 0, len(pixels), 0, 0, 0, 0)
-    data = ctypes.create_string_buffer(header + pixels + mask)
+    return header + pixels + mask
+
+
+def create_tray_icon(user):
+    resource = tray_icon_resource()
+    data = ctypes.create_string_buffer(resource)
     create = winapi(user, "CreateIconFromResourceEx", w.HICON, c_void_p, w.DWORD, w.BOOL,
                     w.DWORD, c_int, c_int, w.UINT)
-    return create(data, len(header) + len(pixels) + len(mask), True, 0x00030000, 0, 0, 0)
+    return create(data, len(resource), True, 0x00030000, 0, 0, 0)
 
 
 def tray_tooltip(allowed_ips):
@@ -569,7 +574,8 @@ def tray(allowed_ips):
 def main():
     if sys.platform != "win32":
         sys.exit("Run this script on Windows.")
-    allowed_ips = load_allowed_ips(Path(__file__).with_name("config.json"))
+    program_path = sys.executable if getattr(sys, "frozen", False) else __file__
+    allowed_ips = load_allowed_ips(Path(program_path).with_name("config.json"))
     with Server(("", PORT), Handler) as server:
         server.allowed_ips = allowed_ips
         worker = threading.Thread(target=server.serve_forever, daemon=True)

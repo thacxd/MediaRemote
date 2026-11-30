@@ -6,15 +6,15 @@ MediaRemote runs in the Windows system tray and serves a small remote on your lo
 
 ## Quick start
 
-1. On your Windows PC, download [`media_remote_tray.pyw`](./media_remote_tray.pyw). If Python isn’t installed, install Python 3 first.
-2. Create `config.json` beside the script and add your phone's Wi-Fi IPv4 address as shown below.
-3. Double-click the script. The Media Remote icon appears in the system tray.
+1. On your Windows PC, use the standalone `MediaRemote.exe`, or download [`media_remote_tray.pyw`](./media_remote_tray.pyw) to run with Python 3.
+2. Create `config.json` beside the executable or script and add your phone's Wi-Fi IPv4 address as shown below.
+3. Double-click the executable or script. The Media Remote icon appears in the system tray.
 4. Hover over the blue play icon in the Windows system tray to see the PC’s connection URL.
 5. On a phone connected to the same local network, open the URL shown, such as `http://192.168.1.23:8765`.
 
 ## IP whitelist
 
-Create `config.json` in the same folder as `media_remote_tray.pyw`:
+Create `config.json` in the same folder as `MediaRemote.exe` or `media_remote_tray.pyw`:
 
 ```json
 {
@@ -40,4 +40,15 @@ Right-click the Media Remote tray icon and choose **Exit** to shut down the remo
 
 ## Troubleshooting
 
-If `127.0.0.1` is in `allowed_ips`, open `http://127.0.0.1:8765` on the PC to check that the remote is running. If your phone can’t connect, check that its current Wi-Fi IPv4 address is in `allowed_ips`, both devices are on the same subnet, and Windows Firewall allows Python on your private network.
+If `127.0.0.1` is in `allowed_ips`, open `http://127.0.0.1:8765` on the PC to check that the remote is running. If your phone can’t connect, check that its current Wi-Fi IPv4 address is in `allowed_ips`, both devices are on the same subnet, and Windows Firewall allows MediaRemote (or Python when running the script) on your private network.
+
+## Build the Windows executable
+
+Run these commands on Windows with Python installed:
+
+```powershell
+python -m pip install pyinstaller==6.22.3
+python build_exe.py
+```
+
+The build writes `dist/MediaRemote.exe`. The executable includes Python and runs without an installer.
