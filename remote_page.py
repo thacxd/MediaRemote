@@ -17,9 +17,15 @@ PAGE = """<!doctype html>
     --safe-top:env(safe-area-inset-top, 0px); --safe-bottom:env(safe-area-inset-bottom, 0px);
   }
   * { box-sizing:border-box }
+  :root, .remote-viewport { scrollbar-width:none }
+  :root::-webkit-scrollbar, .remote-viewport::-webkit-scrollbar { display:none; width:0; height:0 }
   body {
     margin:0; min-height:100svh;
     background:radial-gradient(140% 80% at 20% 0%,#392530,#211a22 56%,#171419 100%);
+  }
+  .standalone, .standalone body { height:100%; overflow:hidden }
+  .standalone .remote-viewport {
+    position:fixed; inset:0; overflow:auto; overscroll-behavior:contain;
   }
   main {
     max-width:458px; margin:auto;
@@ -27,18 +33,22 @@ PAGE = """<!doctype html>
   }
   h1 { margin:0; font-size:17px; font-weight:700; letter-spacing:-.025em }
   [hidden] { display:none !important }
-  .top { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:12px }
+  .top { margin-bottom:12px }
   .source {
-    display:grid; grid-template-columns:minmax(0, 1fr); gap:4px; min-width:0; width:56%;
-    color:var(--muted); font-size:12px; overflow:hidden;
+    position:relative; display:grid; grid-template-columns:auto minmax(0, 1fr) 8px;
+    align-items:center; gap:11px; min-height:44px; padding:0 14px; margin-bottom:5px;
+    border:1px solid var(--line); border-radius:99px; background:var(--surface);
+    color:var(--muted); font-size:14px; touch-action:manipulation;
   }
-  select {
-    width:100%; min-width:0; min-height:44px; padding:0 8px; border:1px solid var(--line);
-    border-radius:12px; background:var(--surface); color:inherit; font:inherit; font-size:16px; text-overflow:ellipsis;
+  .source::after {
+    content:""; width:7px; height:7px; border:solid currentColor; border-width:0 1.5px 1.5px 0;
+    transform:translateY(-2px) rotate(45deg);
   }
+  .source-value { color:#fcf9fb; text-align:right; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  .source select { position:absolute; inset:0; width:100%; height:100%; opacity:0; font-size:16px; cursor:pointer }
   .cover {
     position:relative; display:grid; place-items:center; margin:0 auto 14px;
-    width:min(100%, 380px, max(112px, calc(100svh - 395px - var(--safe-top) - var(--safe-bottom))));
+    width:min(100%, 380px, max(92px, calc(100svh - 375px - var(--safe-top) - var(--safe-bottom))));
     aspect-ratio:1; overflow:hidden;
     background:linear-gradient(145deg,#694651,#402c3c 64%,#302431);
     border-radius:12px; color:#e2b3c5; box-shadow:0 16px 38px #0e0913a3;
@@ -55,7 +65,7 @@ PAGE = """<!doctype html>
   button:active { filter:brightness(1.25) }
   button:disabled, input:disabled { opacity:.55 }
   :focus-visible { outline:2px solid var(--accent); outline-offset:3px }
-  select:focus-visible { outline-offset:-2px }
+  .source:focus-within { outline:2px solid var(--accent); outline-offset:3px }
   .transport { display:flex; justify-content:center; align-items:center; gap:24px; margin:8px 0 12px }
   .transport button { display:grid; place-items:center; width:50px; height:50px; padding:0; background:transparent; border-color:transparent }
   .transport .play { width:58px; height:58px; border:0; background:#faeef3; color:#271923 }
@@ -65,13 +75,13 @@ PAGE = """<!doctype html>
   .glyph-pause::before { clip-path:polygon(12% 0,38% 0,38% 100%,12% 100%,12% 0,62% 0,88% 0,88% 100%,62% 100%,62% 0) }
   .glyph-next::before { clip-path:polygon(0 0,70% 50%,0 100%,0 0,78% 0,100% 0,100% 100%,78% 100%,78% 0) }
   .glyph-prev { transform:scaleX(-1) }
-  .times, .volume-title { display:flex; justify-content:space-between; align-items:center; gap:8px }
-  .times, output { color:var(--muted); font-size:13px; font-variant-numeric:tabular-nums }
+  .times { display:flex; justify-content:space-between; align-items:center; gap:8px }
+  .times { color:var(--muted); font-size:13px; font-variant-numeric:tabular-nums }
   #timeline { margin-top:8px }
   .volume { padding:9px 0 8px }
-  .volume-title { font-size:14px; font-weight:600 }
-  .volume-buttons { display:flex; gap:7px }
-  .volume-buttons button { flex:1; font-size:14px; background:#372d37; border-color:transparent }
+  .volume-buttons { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); align-items:center; gap:7px }
+  .volume-buttons button { font-size:14px; background:#372d37; border-color:transparent }
+  .volume-buttons output { text-align:center; font-weight:600; font-variant-numeric:tabular-nums }
   progress, input[type=range] { width:100%; margin:0; accent-color:var(--accent) }
   input[type=range] { height:32px; display:block }
   #seek { touch-action:pan-y }
@@ -80,10 +90,10 @@ PAGE = """<!doctype html>
   #message { color:#ffbdad; margin:12px 0 0; font-size:14px; overflow-wrap:anywhere }
   #message:empty { display:none }
 </style>
+<div class="remote-viewport">
 <main>
   <header class="top">
     <h1>MediaRemote</h1>
-    <label class="source" for="source">Media source<select id="source"><option value="">Automatic</option></select></label>
   </header>
   <section class="media" aria-label="Now playing">
     <div class="cover" aria-hidden="true"><span>&#9835;</span><img id="artwork" alt="" hidden></div>
@@ -99,26 +109,32 @@ PAGE = """<!doctype html>
     <button class="play" id="play" data-action="/play" aria-label="Play / Pause"><span id="play-glyph" class="glyph glyph-play" aria-hidden="true"></span></button>
     <button data-action="/next" aria-label="Next"><span class="glyph glyph-next" aria-hidden="true"></span></button>
   </div>
+  <label class="source" for="source">
+    Media source<span class="source-value" id="source-value" aria-hidden="true">Automatic</span>
+    <select id="source"><option value="">Automatic</option></select>
+  </label>
   <section class="volume" aria-label="Windows volume">
-    <div class="volume-title"><label for="volume">Windows volume</label><output id="level">&mdash;</output></div>
-    <input id="volume" type="range" min="0" max="100" value="0" disabled>
     <div class="volume-buttons">
       <button data-action="/down" aria-label="Decrease volume by 2 percentage points">&minus;2</button>
-      <button id="mute" data-action="/mute" aria-pressed="false" disabled>Mute</button>
+      <output id="level" aria-label="Windows volume">&mdash;</output>
       <button data-action="/up" aria-label="Increase volume by 2 percentage points">+2</button>
     </div>
   </section>
   <p id="message" role="status"></p>
 </main>
+</div>
 <script nonce="@nonce@">
+  if (navigator.standalone || matchMedia('(display-mode: standalone)').matches) {
+    document.documentElement.classList.add('standalone');
+  }
   const byId = id => document.getElementById(id);
   const play = byId('play');
   const playGlyph = byId('play-glyph');
   const sourcePicker = byId('source');
+  const sourceValue = byId('source-value');
   const transportButtons = document.querySelectorAll('.transport button');
   const seek = byId('seek');
-  const volume = byId('volume');
-  const mute = byId('mute');
+  const volumeLevel = byId('level');
   const artwork = byId('artwork');
   const timeline = byId('timeline');
   const progress = byId('progress');
@@ -127,11 +143,11 @@ PAGE = """<!doctype html>
   const errors = { playback: '', volume: '', audio: '', track: '', sources: '' };
   const queues = { playback: Promise.resolve(), volume: Promise.resolve() };
   const pending = { playback: 0, volume: 0 };
-  const editing = { seek: false, volume: false };
+  let seeking = false;
   let state = {};
   let observed = 0;
   let trackRequest = 0;
-  let audioRevision = 0;
+  let volumeRevision = 0;
   let artPath = '';
   let artworkRetryAt = 0;
   let positionTimer;
@@ -153,27 +169,27 @@ PAGE = """<!doctype html>
   function showSources() {
     const value = !selectedSource && resumePending ? 'paused' : selectedSource;
     const signature = JSON.stringify([sources, value, sourceChanging]);
-    if (signature === renderedSources) {
-      if (sourcePicker.value !== value) sourcePicker.value = value;
-      return;
+    if (signature !== renderedSources) {
+      renderedSources = signature;
+      const options = [new Option('Automatic', '')];
+      if (value === 'paused') {
+        const paused = new Option('Paused session', 'paused');
+        paused.disabled = true;
+        options.push(paused);
+      }
+      for (const { id, app, title } of sources) {
+        options.push(new Option(title ? app + ' · ' + title : app, id));
+      }
+      if (selectedSource && !sources.some(({ id }) => id === selectedSource)) {
+        const missing = new Option(sourceChanging ? 'Changing track…' : 'Unavailable session', selectedSource);
+        missing.disabled = true;
+        options.push(missing);
+      }
+      sourcePicker.replaceChildren(...options);
     }
-    renderedSources = signature;
-    const options = [new Option('Automatic', '')];
-    if (value === 'paused') {
-      const paused = new Option('Paused session', 'paused');
-      paused.disabled = true;
-      options.push(paused);
-    }
-    for (const { id, app, title } of sources) {
-      options.push(new Option(title ? app + ' · ' + title : app, id));
-    }
-    if (selectedSource && !sources.some(({ id }) => id === selectedSource)) {
-      const missing = new Option(sourceChanging ? 'Changing track…' : 'Unavailable session', selectedSource);
-      missing.disabled = true;
-      options.push(missing);
-    }
-    sourcePicker.replaceChildren(...options);
-    sourcePicker.value = value;
+    if (sourcePicker.value !== value) sourcePicker.value = value;
+    const label = sourcePicker.selectedOptions[0]?.textContent || 'Automatic';
+    if (sourceValue.textContent !== label) sourceValue.textContent = label;
   }
 
   function setResumePending(value) {
@@ -218,17 +234,8 @@ PAGE = """<!doctype html>
   }
 
   function showVolume(level) {
-    if (!editing.volume) {
-      volume.value = level;
-      byId('level').textContent = level + '%';
-    }
-  }
-
-  function audioDetails(data) {
-    showVolume(data.volume);
-    volume.disabled = mute.disabled = false;
-    mute.setAttribute('aria-pressed', String(data.muted));
-    mute.textContent = data.muted ? 'Unmute' : 'Mute';
+    const text = level + '%';
+    if (volumeLevel.textContent !== text) volumeLevel.textContent = text;
   }
 
   function queue(key, path, { nextSource, seekIntent } = {}) {
@@ -237,7 +244,7 @@ PAGE = """<!doctype html>
     if (key === 'playback') {
       trackRequest++;
       sourcePicker.disabled = true;
-    } else audioRevision++;
+    } else volumeRevision++;
     queues[key] = queues[key].then(async () => {
       const wasPlaying = path === '/play' ? state.playing : undefined;
       const previousTrack = state.track;
@@ -249,8 +256,7 @@ PAGE = """<!doctype html>
           seekIntent.confirmUntil = performance.now() + 1400;
         }
         if (key === 'volume') {
-          if (typeof data === 'string') showVolume(Number(data));
-          else audioDetails(data);
+          showVolume(data);
           showError('audio', '');
         }
         if (path === '/select-source') {
@@ -285,7 +291,7 @@ PAGE = """<!doctype html>
             sourcePicker.disabled = false;
             void refreshTrack(succeeded ? wasPlaying : undefined, previousTrack, changeUntil);
           }
-          if (key === 'volume' && errors[key]) void refreshAudio();
+          if (key === 'volume' && errors[key]) void refreshVolume();
         }
       }
     });
@@ -294,7 +300,7 @@ PAGE = """<!doctype html>
   for (const button of document.querySelectorAll('[data-action]')) {
     button.addEventListener('click', () => {
       const path = button.dataset.action;
-      queue(['/up', '/down', '/mute'].includes(path) ? 'volume' : 'playback', path);
+      queue(['/up', '/down'].includes(path) ? 'volume' : 'playback', path);
     });
   }
 
@@ -303,42 +309,33 @@ PAGE = """<!doctype html>
     selectingSource = true;
     for (const button of transportButtons) button.disabled = true;
     seek.disabled = true;
-    editing.seek = false;
+    seeking = false;
     seekPreview = undefined;
     queue('playback', '/select-source', { nextSource: sourcePicker.value });
   });
   sourcePicker.addEventListener('pointerdown', () => { void refreshSources(); });
   sourcePicker.addEventListener('focus', () => { void refreshSources(); });
 
-  volume.addEventListener('input', () => {
-    editing.volume = true;
-    byId('level').textContent = volume.value + '%';
-  });
-  volume.addEventListener('change', () => {
-    editing.volume = false;
-    queue('volume', '/volume/' + volume.value);
-  });
-  volume.addEventListener('pointercancel', () => { editing.volume = false; void refreshAudio(); });
   function beginSeek() {
-    if (!editing.seek) seekTrack = state.track;
-    editing.seek = true;
+    if (!seeking) seekTrack = state.track;
+    seeking = true;
     drawPosition();
   }
   seek.addEventListener('pointerdown', beginSeek);
   seek.addEventListener('input', beginSeek);
   seek.addEventListener('change', () => {
-    if (editing.seek && !seek.hidden && seekTrack === state.track) {
+    if (seeking && !seek.hidden && seekTrack === state.track) {
       const position = Number(seek.value);
       seekPreview = { track: seekTrack, position, startedAt: performance.now(), confirmUntil: 0 };
       queue('playback', '/seek/' + seekTrack + '/' + position * 1000, { seekIntent: seekPreview });
     }
-    editing.seek = false;
+    seeking = false;
     drawPosition();
   });
-  seek.addEventListener('pointercancel', () => { editing.seek = false; drawPosition(); });
+  seek.addEventListener('pointercancel', () => { seeking = false; drawPosition(); });
   seek.addEventListener('pointerup', () => {
     requestAnimationFrame(() => {
-      editing.seek = false;
+      seeking = false;
       drawPosition();
     });
   });
@@ -359,14 +356,14 @@ PAGE = """<!doctype html>
     if (timeline.hidden) return;
     const duration = state.end - state.start;
     const now = performance.now();
-    const position = editing.seek && seekTrack === state.track ? Number(seek.value) : seekPreview ?
+    const position = seeking && seekTrack === state.track ? Number(seek.value) : seekPreview ?
       seekPreview.position + (now - seekPreview.startedAt) / 1000 * state.rate :
       state.position + (now - observed) / 1000 * state.rate;
     const elapsed = Math.max(0, Math.min(duration, position - state.start));
     if (seek.hidden) {
       progress.value = elapsed;
     } else {
-      if (!editing.seek && (!pending.playback || seekPreview)) seek.value = Math.round(elapsed + state.start);
+      if (!seeking && (!pending.playback || seekPreview)) seek.value = Math.round(elapsed + state.start);
       seek.setAttribute('aria-valuetext', secondsLabel(Number(seek.value) - state.start));
     }
     elapsedTime.textContent = secondsLabel(elapsed);
@@ -380,7 +377,7 @@ PAGE = """<!doctype html>
   }
 
   function showTrack(data) {
-    if (editing.seek && state.track !== data.track) seekTrack = undefined;
+    if (seeking && state.track !== data.track) seekTrack = undefined;
     const now = performance.now();
     if (seekPreview) {
       const predicted = seekPreview.position + (now - seekPreview.startedAt) / 1000 * data.rate;
@@ -416,7 +413,7 @@ PAGE = """<!doctype html>
       const firstSecond = Math.ceil(data.seekStart / 1000);
       const lastSecond = Math.floor(data.seekEnd / 1000);
       seek.hidden = !(data.seekable && data.track && lastSecond > firstSecond);
-      if (seek.hidden) editing.seek = false;
+      if (seek.hidden) seeking = false;
       if (!seek.hidden) {
         seek.min = firstSecond;
         seek.max = lastSecond;
@@ -458,20 +455,22 @@ PAGE = """<!doctype html>
     }
   }
 
-  let readingAudio = false;
-  async function refreshAudio() {
-    if (pending.volume || readingAudio) return;
-    readingAudio = true;
-    const revision = audioRevision;
+  let readingVolume = false;
+  async function refreshVolume() {
+    if (pending.volume || readingVolume) return;
+    readingVolume = true;
+    const revision = volumeRevision;
     try {
-      const data = await request('/audio');
-      if (revision !== audioRevision) return;
-      audioDetails(data);
+      const data = await request('/volume');
+      if (revision !== volumeRevision) return;
+      showVolume(data);
       showError('audio', '');
     } catch (error) {
-      if (revision === audioRevision) showError('audio', error.message);
+      if (revision === volumeRevision) showError('audio', error.message);
     } finally {
-      readingAudio = false;
+      readingVolume = false;
+      // A failed command may need a fresh read after an older poll was discarded.
+      if (revision !== volumeRevision && errors.volume) void refreshVolume();
     }
   }
 
@@ -489,7 +488,7 @@ PAGE = """<!doctype html>
     }
   }
 
-  function refresh() { void refreshAudio(); void refreshTrack(); }
+  function refresh() { void refreshVolume(); void refreshTrack(); }
   document.addEventListener('visibilitychange', () => {
     updatePositionTimer();
     if (!document.hidden) {
