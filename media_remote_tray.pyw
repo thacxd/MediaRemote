@@ -100,7 +100,7 @@ def load_allowed_ips(path):
     try:
         config = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return None
+        return frozenset()
     except (OSError, ValueError) as error:
         raise OSError(f"Could not read {path.name}: {error}") from error
 
@@ -193,7 +193,7 @@ def media_key(key):
 
 class Server(ThreadingHTTPServer):
     allow_reuse_address = False
-    allowed_ips = None
+    allowed_ips = frozenset()
     volume_lock = threading.Lock()
     media_key_lock = threading.Lock()
 
@@ -204,7 +204,7 @@ class Server(ThreadingHTTPServer):
 
     def verify_request(self, request, client):
         address = ipaddress.IPv4Address(client[0])
-        if self.allowed_ips is not None and address not in self.allowed_ips:
+        if address not in self.allowed_ips:
             return False
         try:
             subnet = local_subnets().get(request.getsockname()[0])
