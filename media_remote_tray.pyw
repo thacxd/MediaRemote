@@ -1,152 +1,73 @@
-from contextlib import ExitStack
+from collections import deque
 import ctypes
 from ctypes import byref, c_float, c_int, c_void_p, POINTER, wintypes as w
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
 import json
 from pathlib import Path
-import secrets
+import re
 import socket
 from socketserver import TCPServer
 import struct
 import sys
+from tempfile import NamedTemporaryFile
 import threading
-import time
 from uuid import UUID
+
+import windows_media
+from remote_page import NONCE, PAGE
 
 PORT = 8765
 KEYS = {"/previous": 0xB1, "/play": 0xB3, "/next": 0xB0}
 STEPS = {"/down": -2, "/up": 2}
-NONCE = secrets.token_urlsafe(16)
+ART_PATH = re.compile(r"/art/([0-9a-f]{64})")
+SEEK_PATH = re.compile(r"/seek/([0-9a-f]{64})/(-?[0-9]{1,12})")
+VOLUME_PATH = re.compile(r"/volume/([0-9]{1,3})")
 SHARED_IPV4 = ipaddress.IPv4Network("100.64.0.0/10")
 
-PAGE = """<!doctype html>
-<html lang="en"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Media Remote</title>
-<style nonce="@nonce@">
-  :root { color-scheme:dark; background:#14171e; color:#f1f4ff; font:16px system-ui,sans-serif }
-  main { max-width:400px; margin:36px auto; padding:0 12px }
-  h1 { margin:0 0 20px; font-size:28px }
-  #track { overflow-wrap:anywhere }
-  .row { display:grid; grid-template-columns:1fr 1.2fr 1fr; gap:8px; margin:12px 0 }
-  button {
-    min-height:60px; padding:6px; background:#272f42; color:inherit; font:inherit;
-    border:1px solid #58617a; border-radius:10px; touch-action:manipulation
-  }
-  button:active { background:#3c4863 }
-  .play { background:#adbeff; color:#111c39 }
-  output { align-self:center; text-align:center; font-size:24px; font-variant-numeric:tabular-nums }
-  #message { color:#c3cbe0 }
-</style>
-<main>
-  <h1>Media Remote</h1>
-  <p id="track" hidden></p>
-  <div class="row">
-    <button data-command="previous">Previous</button>
-    <button class="play" data-command="play">Play / Pause</button>
-    <button data-command="next">Next</button>
-  </div>
-  <div class="row" aria-label="Volume">
-    <button data-command="down" aria-label="Decrease volume by 2 percentage points">&minus;2</button>
-    <output id="volume" aria-label="Current volume">&mdash;</output>
-    <button data-command="up" aria-label="Increase volume by 2 percentage points">+2</button>
-  </div>
-  <p id="message" role="status"></p>
-</main>
-<script nonce="@nonce@">
-  const track = document.getElementById('track');
-  const volume = document.getElementById('volume');
-  const message = document.getElementById('message');
-  let pending = 0;
-  const queues = {playback: Promise.resolve(), volume: Promise.resolve()};
-  const errors = {playback: '', volume: '', poll: ''};
 
-  function setRequestError(source, error) {
-    errors[source] = error;
-    message.textContent = errors.volume || errors.playback || errors.poll;
-  }
+def read_config(path):
+    try:
+        config = json.loads(path.read_bytes())
+    except FileNotFoundError:
+        return {"allowed_ips": []}
+    except (OSError, ValueError) as error:
+        raise OSError(f"Could not read {path.name}: {error}") from error
+    if not isinstance(config, dict):
+        raise OSError(f"{path.name}: expected a JSON object.")
+    return config
 
-  function send(command) {
-    const deadline = performance.now() + 4000;
-    pending++;
-    const queueName = command && command !== 'up' && command !== 'down' ? 'playback' : 'volume';
-    const source = command ? queueName : 'poll';
-    queues[queueName] = queues[queueName].then(async () => {
-      const abort = new AbortController();
-      let timeout;
-      try {
-        const remaining = deadline - performance.now();
-        if (remaining <= 0) {
-          setRequestError(source, 'Request timed out.');
-          return;
-        }
-        timeout = setTimeout(() => abort.abort(), remaining);
-        const response = await fetch(command ? '/' + command : '/volume', {
-          method: command ? 'POST' : 'GET',
-          headers: { 'X-Media-Remote': '1' },
-          signal: abort.signal
-        });
-        const value = await response.text();
-        if (response.status === 200) {
-          errors.poll = '';
-          if (volume.textContent !== value + '%') volume.textContent = value + '%';
-        }
-        setRequestError(source, response.ok ? '' : value);
-      } catch {
-        setRequestError(source, abort.signal.aborted ? 'Request timed out.' : 'Cannot reach the PC.');
-      } finally {
-        clearTimeout(timeout);
-        pending--;
-      }
-    });
-  }
 
-  for (const button of document.querySelectorAll('button[data-command]')) {
-    button.addEventListener('click', () => send(button.dataset.command));
-  }
-  async function refreshTrack() {
-    const abort = new AbortController();
-    const timeout = setTimeout(() => abort.abort(), 4000);
-    let value = '';
-    try {
-      const response = await fetch('/track', {signal: abort.signal});
-      if (response.ok) value = await response.text();
-    } catch {
-      // Track information is optional.
-    } finally {
-      clearTimeout(timeout);
-    }
-    if (track.textContent !== value) track.textContent = value;
-    track.hidden = !value;
-  }
-
-  function refresh() {
-    if (!pending) send();
-    refreshTrack();
-  }
-
-  setInterval(() => { if (!document.hidden) refresh(); }, 5000);
-  refresh();
-</script></html>
-""".replace("@nonce@", NONCE).encode("utf-8")
+def parse_allowed_ips(addresses):
+    if not isinstance(addresses, list) or not all(isinstance(address, str) for address in addresses):
+        raise ValueError("allowed_ips must be a list of IPv4 address strings.")
+    return frozenset(ipaddress.IPv4Address(address) for address in addresses)
 
 
 def load_allowed_ips(path):
     try:
-        config = json.loads(path.read_bytes())
-    except FileNotFoundError:
-        return frozenset()
-    except (OSError, ValueError) as error:
-        raise OSError(f"Could not read {path.name}: {error}") from error
-
-    addresses = config.get("allowed_ips") if isinstance(config, dict) else None
-    if not isinstance(addresses, list) or not all(isinstance(address, str) for address in addresses):
-        raise OSError(f"{path.name}: allowed_ips must be a list of IPv4 address strings.")
-    try:
-        return frozenset(ipaddress.IPv4Address(address) for address in addresses)
+        return parse_allowed_ips(read_config(path).get("allowed_ips"))
     except ValueError as error:
         raise OSError(f"{path.name}: {error}") from error
+
+
+def save_allowed_ips(path, lines):
+    addresses = parse_allowed_ips([line.strip() for line in lines if line.strip()])
+    config = read_config(path)
+    config["allowed_ips"] = list(map(str, sorted(addresses)))
+    temporary = None
+    try:
+        with NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, prefix=".media-remote-", delete=False
+        ) as stream:
+            temporary = Path(stream.name)
+            json.dump(config, stream, indent=2)
+            stream.write("\n")
+        temporary.replace(path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+    return addresses
 
 
 def local_subnets():
@@ -191,7 +112,7 @@ def check(result):
         raise OSError(f"Windows audio error 0x{result & 0xffffffff:08x}")
 
 
-def master_volume(step):
+def audio_state(step=0, *, level=None, toggle_mute=False):
     ole = ctypes.windll.ole32
     initialize = winapi(ole, "CoInitializeEx", w.LONG, c_void_p, w.DWORD)
     uninitialize = winapi(ole, "CoUninitialize", None)
@@ -208,88 +129,24 @@ def master_volume(step):
         scalar = c_float()
         read = method(endpoint, 9, w.LONG, POINTER(c_float))
         check(read(endpoint, byref(scalar)))
-        if step:
-            target = max(0, min(100, round(scalar.value * 100) + step))
+        if step or level is not None:
+            target = level if level is not None else max(0, min(100, round(scalar.value * 100) + step))
             write = method(endpoint, 7, w.LONG, c_float, c_void_p)
             check(write(endpoint, target / 100, None))
             check(read(endpoint, byref(scalar)))
-        return round(scalar.value * 100)
+        muted = w.BOOL()
+        get_mute = method(endpoint, 15, w.LONG, POINTER(w.BOOL))
+        check(get_mute(endpoint, byref(muted)))
+        if toggle_mute:
+            set_mute = method(endpoint, 14, w.LONG, w.BOOL, c_void_p)
+            check(set_mute(endpoint, not muted.value, None))
+            check(get_mute(endpoint, byref(muted)))
+        return {"volume": round(scalar.value * 100), "muted": bool(muted.value)}
     finally:
         for obj in (endpoint, device, enumerator):
             if obj:
                 method(obj, 2, w.ULONG)(obj)
         uninitialize()
-
-
-def current_track():
-    combase = ctypes.windll.combase
-    initialize = winapi(combase, "RoInitialize", w.LONG, c_int)
-    uninitialize = winapi(combase, "RoUninitialize", None)
-    activate = winapi(combase, "RoGetActivationFactory", w.LONG, c_void_p, POINTER(GUID), POINTER(c_void_p))
-    create_string = winapi(combase, "WindowsCreateString", w.LONG, w.LPCWSTR, w.UINT, POINTER(c_void_p))
-    delete_string = winapi(combase, "WindowsDeleteString", w.LONG, c_void_p)
-    string_buffer = winapi(combase, "WindowsGetStringRawBuffer", c_void_p, c_void_p, POINTER(w.UINT))
-    manager_iid = GUID.from_buffer_copy(UUID("2050c4ee-11a0-57de-aed7-c97c70338245").bytes_le)
-    async_iid = GUID.from_buffer_copy(UUID("00000036-0000-0000-c000-000000000046").bytes_le)
-
-    check(initialize(1))  # RO_INIT_MULTITHREADED.
-    with ExitStack() as cleanup:
-        cleanup.callback(uninitialize)
-
-        def own(obj):
-            if obj:
-                cleanup.callback(method(obj, 2, w.ULONG), obj)  # IUnknown::Release.
-            return obj
-
-        def get_pointer(obj, slot):
-            pointer = c_void_p()
-            check(method(obj, slot, w.LONG, POINTER(c_void_p))(obj, byref(pointer)))
-            return pointer
-
-        def wait_for(obj, slot):
-            operation = own(get_pointer(obj, slot))
-            if not operation:
-                return operation
-            info = c_void_p()
-            query = method(operation, 0, w.LONG, POINTER(GUID), POINTER(c_void_p))
-            check(query(operation, byref(async_iid), byref(info)))
-            own(info)
-            get_status = method(info, 7, w.LONG, POINTER(c_int))
-            status = c_int()
-            deadline = time.monotonic() + 1
-            while True:
-                check(get_status(info, byref(status)))
-                if status.value:
-                    return own(get_pointer(operation, 8))  # IAsyncOperation::GetResults.
-                if time.monotonic() >= deadline:
-                    method(info, 9, w.LONG)(info)  # IAsyncInfo::Cancel.
-                    raise TimeoutError("Windows media session timed out.")
-                time.sleep(0.01)
-
-        def read_string(obj, slot):
-            value = get_pointer(obj, slot)
-            cleanup.callback(delete_string, value)
-            length = w.UINT()
-            buffer = string_buffer(value, byref(length))
-            return ctypes.string_at(buffer, length.value * 2).decode("utf-16-le", errors="replace")
-
-        name = "Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager"
-        class_name, factory = c_void_p(), c_void_p()
-        check(create_string(name, len(name), byref(class_name)))
-        cleanup.callback(delete_string, class_name)
-        check(activate(class_name, byref(manager_iid), byref(factory)))
-        own(factory)
-        manager = wait_for(factory, 6)  # RequestAsync.
-        if not manager:
-            return ""
-        session = own(get_pointer(manager, 6))  # GetCurrentSession.
-        if not session:
-            return ""
-        properties = wait_for(session, 7)  # TryGetMediaPropertiesAsync.
-        if not properties:
-            return ""
-        title, artist = read_string(properties, 6), read_string(properties, 9)
-        return " — ".join(part for part in (title, artist) if part)
 
 
 def media_key(key):
@@ -326,25 +183,74 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def reply(self, status, body="", page=False):
-        data = PAGE if page else body.encode("utf-8")
+    def reply(self, status, body=b"", content_type="text/plain; charset=utf-8", *, cache="no-store"):
+        data = body.encode("utf-8") if isinstance(body, str) else body
         self.send_response(status)
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache)
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Content-Type-Options", "nosniff")
         if status != 204:
             self.send_header("Content-Length", str(len(data)))
-            self.send_header("Content-Type", ("text/html" if page else "text/plain") + "; charset=utf-8")
-        if page:
+            self.send_header("Content-Type", content_type)
+        if content_type.startswith("text/html"):
             self.send_header("X-Frame-Options", "DENY")
             self.send_header(
                 "Content-Security-Policy",
                 f"default-src 'none'; style-src 'nonce-{NONCE}'; script-src 'nonce-{NONCE}'; "
-                "connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
+                "connect-src 'self'; img-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
             )
         self.end_headers()
         if data:
             self.wfile.write(data)
+
+    def reply_media(self, legacy):
+        try:
+            metadata = windows_media.query(windows_media.now_playing)
+        except (OSError, AttributeError):
+            if legacy:
+                self.reply(200)
+            else:
+                self.reply(503, "Windows media session unavailable.")
+            return
+        if legacy:
+            self.reply(200, " — ".join(filter(None, (metadata.get("title"), metadata.get("artist")))))
+        else:
+            self.reply(200, json.dumps(metadata), "application/json")
+
+    def reply_art(self, track):
+        try:
+            image = windows_media.query(windows_media.artwork, track)
+        except (OSError, AttributeError):
+            image = None
+        if image is None:
+            self.reply(404, "Artwork unavailable.")
+        else:
+            content_type, data = image
+            self.reply(200, data, content_type, cache="private, max-age=300")
+
+    def reply_seek(self, track, position):
+        try:
+            with self.server.media_key_lock:
+                changed = windows_media.query(windows_media.seek, track, int(position))
+        except (OSError, AttributeError):
+            self.reply(503, "Windows media session unavailable.")
+        else:
+            if changed:
+                self.reply(204)
+            else:
+                self.reply(409, "The current player cannot seek to that position.")
+
+    def reply_audio(self, *, legacy=False, step=0, level=None, toggle_mute=False):
+        try:
+            with self.server.volume_lock:
+                state = audio_state(step, level=level, toggle_mute=toggle_mute)
+        except OSError:
+            self.reply(503, "Windows audio unavailable.")
+        else:
+            if legacy:
+                self.reply(200, str(state["volume"]))
+            else:
+                self.reply(200, json.dumps(state), "application/json")
 
     def handle_request(self, post):
         address, port = self.connection.getsockname()
@@ -358,26 +264,29 @@ class Handler(BaseHTTPRequestHandler):
             return
         command = self.path
         if not post and command == "/":
-            self.reply(200, page=True)
-            return
-        if not post and command == "/track":
-            try:
-                track = current_track()
-            except (OSError, AttributeError):
-                track = ""
-            self.reply(200, track)
+            self.reply(200, PAGE, "text/html; charset=utf-8")
+        elif not post and command in ("/track", "/now-playing"):
+            self.reply_media(legacy=command == "/track")
+        elif not post and (art := ART_PATH.fullmatch(command)):
+            self.reply_art(art[1])
         elif post and command in KEYS:
             with self.server.media_key_lock:
                 media_key(KEYS[command])
             self.reply(204)
-        elif (post and command in STEPS) or (not post and command == "/volume"):
-            try:
-                with self.server.volume_lock:
-                    value = master_volume(STEPS[command] if post else 0)
-            except OSError:
-                self.reply(503, "Windows audio unavailable.")
+        elif post and (seek := SEEK_PATH.fullmatch(command)):
+            self.reply_seek(seek[1], seek[2])
+        elif not post and command in ("/volume", "/audio"):
+            self.reply_audio(legacy=command == "/volume")
+        elif post and command in STEPS:
+            self.reply_audio(legacy=True, step=STEPS[command])
+        elif post and command == "/mute":
+            self.reply_audio(toggle_mute=True)
+        elif post and (volume := VOLUME_PATH.fullmatch(command)):
+            level = int(volume[1])
+            if level <= 100:
+                self.reply_audio(level=level)
             else:
-                self.reply(200, str(value))
+                self.reply(400, "Volume must be between 0 and 100.")
         else:
             self.reply(404, "Unknown command.")
 
@@ -436,12 +345,10 @@ def create_tray_icon(user):
     return create(data, len(resource), True, 0x00030000, 0, 0, 0)
 
 
-def tray_tooltip(allowed_ips):
+def tray_tooltip(allowed_ips, subnets):
     if not allowed_ips:
         return "Media Remote\nNo IPs allowed"
-    try:
-        subnets = local_subnets()
-    except (OSError, ValueError):
+    if subnets is None:
         return "Media Remote\nLocal IP unavailable"
     hosts = sorted(host for host, subnet in subnets.items() if any(peer in subnet for peer in allowed_ips))
     lan_hosts = [host for host in hosts if not ipaddress.IPv4Address(host).is_loopback]
@@ -452,7 +359,11 @@ def tray_tooltip(allowed_ips):
     return "Media Remote\nNo local IP matches the whitelist"
 
 
-def tray(allowed_ips):
+def tray(server, config_path):
+    import tkinter as tk
+
+    from remote_settings import SettingsWindow
+
     user = ctypes.windll.user32
     proc_type = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
 
@@ -481,12 +392,7 @@ def tray(allowed_ips):
     default = winapi(user, "DefWindowProcW", ctypes.c_ssize_t, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
     destroy = winapi(user, "DestroyWindow", w.BOOL, w.HWND)
     destroy_icon = winapi(user, "DestroyIcon", w.BOOL, w.HICON)
-    set_timer = winapi(user, "SetTimer", ctypes.c_size_t, w.HWND, ctypes.c_size_t, w.UINT, c_void_p)
-    kill_timer = winapi(user, "KillTimer", w.BOOL, w.HWND, ctypes.c_size_t)
-    get_message = winapi(user, "GetMessageW", w.BOOL, POINTER(w.MSG), w.HWND, w.UINT, w.UINT)
-    dispatch = winapi(user, "DispatchMessageW", ctypes.c_ssize_t, POINTER(w.MSG))
     post = winapi(user, "PostMessageW", w.BOOL, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
-    quit_loop = winapi(user, "PostQuitMessage", None, c_int)
     register_message = winapi(user, "RegisterWindowMessageW", w.UINT, w.LPCWSTR)
     cursor = winapi(user, "GetCursorPos", w.BOOL, POINTER(w.POINT))
     foreground = winapi(user, "SetForegroundWindow", w.BOOL, w.HWND)
@@ -502,7 +408,62 @@ def tray(allowed_ips):
     if not menu:
         raise OSError("Could not create the tray menu.")
     window = None
-    timer = 0
+    root = None
+    settings = None
+    tray_actions = deque()
+
+    def update_addresses(select_first=False):
+        try:
+            subnets = local_subnets()
+        except (OSError, ValueError):
+            subnets = None
+        allowed_ips = server.allowed_ips
+        if settings and settings.winfo_exists():
+            hosts = [
+                host for host in subnets or {}
+                if not ipaddress.IPv4Address(host).is_loopback
+            ]
+            hosts.sort(key=lambda host: (not any(peer in subnets[host] for peer in allowed_ips), host))
+            settings.update_addresses([f"http://{host}:{PORT}" for host in hosts], select_first)
+        return tray_tooltip(allowed_ips, subnets)
+
+    def update_tray(select_first=False):
+        tip = update_addresses(select_first)
+        if tip != icon.tip:
+            previous_tip, icon.tip = icon.tip, tip
+            if not notify(1, byref(icon)):  # NIM_MODIFY
+                icon.tip = previous_tip
+
+    def tick():
+        update_tray()
+        root.after(5000, tick)
+
+    def save(lines):
+        server.allowed_ips = save_allowed_ips(config_path, lines)
+        update_tray(select_first=True)
+
+    def show_settings():
+        nonlocal settings
+        if settings and settings.winfo_exists():
+            settings.deiconify()
+            settings.lift()
+            settings.focus_force()
+        else:
+            settings = SettingsWindow(root, server.allowed_ips, save)
+            update_addresses()
+
+    def restore_tray():
+        icon.tip = update_addresses()
+        notify(0, byref(icon))  # Restore the icon after Explorer restarts.
+
+    def run_tray_actions():
+        # Win32 messages can arrive while Tcl dispatches events. Run Tk calls
+        # from a Tk callback, after the native window procedure has returned.
+        try:
+            while tray_actions:
+                tray_actions.popleft()()
+        finally:
+            root.after(50, run_tray_actions)
 
     @proc_type
     def on_message(hwnd, message, wp, lp):
@@ -513,30 +474,26 @@ def tray(allowed_ips):
                 choice = popup(menu, 0x182, point.x, point.y, 0, hwnd, None)
                 post(hwnd, 0, 0, 0)  # Let Windows dismiss the popup cleanly.
                 if choice == 1:
-                    quit_loop(0)
-            return 0
-        if message == 0x113 and wp == 1:  # WM_TIMER
-            tip = tray_tooltip(allowed_ips)
-            if tip != icon.tip:
-                previous_tip, icon.tip = icon.tip, tip
-                if not notify(1, byref(icon)):  # NIM_MODIFY
-                    icon.tip = previous_tip
+                    tray_actions.append(root.quit)
+                elif choice == 2:
+                    tray_actions.append(show_settings)
             return 0
         if taskbar_created and message == taskbar_created and icon.window:
-            icon.tip = tray_tooltip(allowed_ips)
-            notify(0, byref(icon))  # Restore the icon after Explorer restarts.
+            tray_actions.append(restore_tray)
             return 0
         if message == 0x10:  # WM_CLOSE
-            quit_loop(0)
+            tray_actions.append(root.quit)
             return 0
         return default(hwnd, message, wp, lp)
 
     try:
+        root = tk.Tk()
+        root.withdraw()
         icon.icon = create_tray_icon(user)
         if not icon.icon:
             raise OSError("Could not create the tray icon.")
-        if not append(menu, 0, 1, "Exit"):
-            raise OSError("Could not add Exit to the tray menu.")
+        if not append(menu, 0, 2, "Settings…") or not append(menu, 0, 1, "Exit"):
+            raise OSError("Could not populate the tray menu.")
         window_class = WindowClass()
         window_class.procedure, window_class.instance = on_message, module(None)
         window_class.name = "LocalMediaRemoteTray"
@@ -547,41 +504,35 @@ def tray(allowed_ips):
         if not window:
             raise OSError("Could not create the tray window.")
         icon.window = window
-        icon.tip = tray_tooltip(allowed_ips)
+        icon.tip = update_addresses()
         if not notify(0, byref(icon)):  # NIM_ADD
             raise OSError("Could not add the tray icon.")
-        if allowed_ips:
-            timer = set_timer(window, 1, 5000, None)
-        message = w.MSG()
-        while True:
-            result = get_message(byref(message), None, 0, 0)
-            if result == 0:
-                break
-            if result == -1:
-                raise OSError("The tray message loop failed.")
-            dispatch(byref(message))
+        root.after(50, run_tray_actions)
+        root.after(5000, tick)
+        root.mainloop()
     finally:
-        if timer:
-            kill_timer(window, 1)
         if window:
             notify(2, byref(icon))  # NIM_DELETE
             destroy(window)
         if icon.icon:
             destroy_icon(icon.icon)
         destroy_menu(menu)
+        if root is not None:
+            root.destroy()
 
 
 def main():
     if sys.platform != "win32":
         sys.exit("Run this script on Windows.")
     program_path = sys.executable if getattr(sys, "frozen", False) else __file__
-    allowed_ips = load_allowed_ips(Path(program_path).with_name("config.json"))
+    config_path = Path(program_path).with_name("config.json")
+    allowed_ips = load_allowed_ips(config_path)
     with Server(("", PORT), Handler) as server:
         server.allowed_ips = allowed_ips
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
-            tray(allowed_ips)
+            tray(server, config_path)
         finally:
             server.shutdown()
             worker.join()

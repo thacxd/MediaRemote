@@ -1,9 +1,12 @@
-name: Release Windows executable
+name: Build and release Windows executable
 
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/release.yml']
+  pull_request:
+    paths:
+      - '**.py'
+      - '**.pyw'
+      - requirements-build.txt
+      - .github/workflows/release.yml
   workflow_dispatch:
     inputs:
       tag:
@@ -11,10 +14,10 @@ on:
         required: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
+  build:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -27,16 +30,66 @@ jobs:
           architecture: x64
       - name: Build MediaRemote.exe
         run: |
-          python -m pip install pyinstaller==6.22.3
+          python -m pip install -r requirements-build.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python build_exe.py
+      - name: Check Settings layout
+        run: python -m unittest discover -s .github -p test_settings_layout.py
+      - name: Check the executable and tray settings
+        shell: pwsh
+        run: |
+          Set-Content -Path dist/config.json -Value '{"allowed_ips":["127.0.0.1"]}'
+          $app = Start-Process dist/MediaRemote.exe -PassThru
+          try {
+            $online = $false
+            for ($i = 0; $i -lt 20; $i++) {
+              if ($app.HasExited) { throw "MediaRemote.exe exited with code $($app.ExitCode)." }
+              try {
+                $page = Invoke-WebRequest 'http://127.0.0.1:8765/' -TimeoutSec 2
+                $online = $page.StatusCode -eq 200
+              } catch {
+                Start-Sleep -Seconds 1
+              }
+              if ($online) { break }
+            }
+            if (!$online -or $page.Content -notmatch 'id="artwork"') {
+              throw 'The packaged remote page did not load.'
+            }
+            $media = Invoke-WebRequest 'http://127.0.0.1:8765/now-playing' -SkipHttpErrorCheck -TimeoutSec 5
+            if ($media.StatusCode -notin 200, 503) {
+              throw "Unexpected media endpoint response: $($media.StatusCode)."
+            }
+            python .github/check_tray_settings.py
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $page = Invoke-WebRequest 'http://127.0.0.1:8765/' -TimeoutSec 2
+            if ($page.StatusCode -ne 200) { throw 'The remote stopped after closing Settings.' }
+          } finally {
+            if (!$app.HasExited) { taskkill /F /T /PID $app.Id | Out-Null }
+            Remove-Item dist/config.json
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MediaRemote-windows-x64
+          path: dist/MediaRemote.exe
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: MediaRemote-windows-x64
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.tag || 'v1.0.0' }}
+          RELEASE_TAG: ${{ inputs.tag }}
         run: |
-          if ($env:RELEASE_TAG -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') {
-            throw 'Use a release tag such as v1.0.0.'
-          }
-          gh release create $env:RELEASE_TAG dist/MediaRemote.exe --target $env:GITHUB_SHA --title "MediaRemote $env:RELEASE_TAG" --notes "Portable Windows x64 build. Put config.json beside MediaRemote.exe, then double-click the executable."
-          exit $LASTEXITCODE
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo 'Use a release tag such as v1.0.1.'
+            exit 1
+          fi
+          gh release create "$RELEASE_TAG" MediaRemote.exe --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "MediaRemote $RELEASE_TAG" --notes 'Portable Windows x64 build. Start MediaRemote and open Settings from the tray icon.'
