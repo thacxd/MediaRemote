@@ -2,19 +2,22 @@
 
 **Control media on your Windows PC from your phone’s browser.**
 
-MediaRemote runs in the Windows system tray and serves a small remote on your local network. The standalone Windows executable includes everything you need to run MediaRemote.
+MediaRemote runs in the Windows system tray and serves a remote on your local network. The standalone Windows executable includes everything you need to run it.
 
 ## Quick start
 
-1. On your Windows PC, [download `MediaRemote.exe` (x64)](https://github.com/thacxd/MediaRemote/releases/latest/download/MediaRemote.exe).
-2. Create `config.json` beside `MediaRemote.exe` and add your phone's Wi-Fi IPv4 address as shown below.
-3. Double-click `MediaRemote.exe`. The Media Remote icon appears in the system tray.
-4. Hover over the blue play icon in the Windows system tray to see the PC’s connection URL.
-5. On a phone connected to the same local network, open the URL shown, such as `http://192.168.1.23:8765`.
+1. On your Windows PC, [download `MediaRemote.exe` (x64)](https://github.com/thacxd/MediaRemote/releases/latest/download/MediaRemote.exe) and double-click it.
+2. Right-click the blue play icon in the Windows system tray and choose **Settings…**.
+3. On your iPhone, find its current IP address in **Settings → Wi-Fi → ⓘ** next to your connected network. On the PC, enter that IPv4 address under **Allowed devices** and click **Apply**.
+4. With your phone on the same local network, scan the QR code in the Settings window or open the displayed URL in your phone’s browser.
 
-## IP whitelist
+The QR code contains the PC’s local URL. Each phone needs an entry in the allowlist before it can connect. If the PC’s address changes, scan the updated QR code. If your phone’s address changes, update its entry under **Allowed devices**.
 
-Create `config.json` in the same folder as `MediaRemote.exe`:
+## Allowed devices
+
+Settings saves the allowlist in `config.json` next to `MediaRemote.exe` and applies changes immediately. Devices must also be on the same subnet. An empty list blocks every device. Add `127.0.0.1` if you also want to open the remote in a browser on the PC.
+
+Existing `config.json` files use the same format. If you edit the file by hand, restart MediaRemote to load your changes.
 
 ```json
 {
@@ -22,32 +25,29 @@ Create `config.json` in the same folder as `MediaRemote.exe`:
 }
 ```
 
-Replace `192.168.1.42` with your phone's Wi-Fi IPv4 address. Keep `127.0.0.1` in the list if you also want to open the remote on the PC. Save the file and restart MediaRemote.
-
-The list applies to the page and every control. Devices must also pass the existing local-subnet check. A missing `config.json` or an empty list blocks every device.
-
 ## Controls
 
-On Windows 10 version 1809 or later, the remote shows the current track’s title and artist when the player shares them with Windows.
+On Windows 10 version 1809 or later, the remote can show the track title, artist, album, artwork, and playback progress when the player shares those details with Windows. The progress bar lets you seek when the player supports it.
 
 | Control | What it does |
 | --- | --- |
 | **Previous / Next** | Skips tracks in the active media player. |
 | **Play / Pause** | Toggles playback. |
-| **−2 / +2** | Adjusts Windows volume by two percentage points. The current volume appears between the buttons. |
+| **Windows volume** | Sets the Windows master volume. The **−2 / +2** buttons adjust it by two percentage points. |
+| **Mute / Unmute** | Toggles the Windows master mute. |
 
-Right-click the Media Remote tray icon and choose **Exit** to shut down the remote.
+Right-click the MediaRemote tray icon and choose **Exit** to shut down the remote.
 
 ## Troubleshooting
 
-If `127.0.0.1` is in `allowed_ips`, open `http://127.0.0.1:8765` on the PC to check that the remote is running. If your phone can’t connect, check that its current Wi-Fi IPv4 address is in `allowed_ips`, both devices are on the same subnet, and Windows Firewall allows `MediaRemote.exe` on your private network.
+If `127.0.0.1` is in the allowlist, open `http://127.0.0.1:8765` on the PC to check that the remote is running. If your phone can’t connect, check that its current Wi-Fi IPv4 address is in **Allowed devices**, both devices are on the same subnet, and Windows Firewall allows `MediaRemote.exe` on your private network. If your PC has multiple network adapters, choose the URL in **Settings…** for the network that your phone uses.
 
 ## Build the Windows executable
 
-Run these commands on Windows with Python installed:
+Run these commands on Windows x64 with Python installed:
 
 ```powershell
-python -m pip install pyinstaller==6.22.3
+python -m pip install -r requirements-build.txt
 python build_exe.py
 ```
 
