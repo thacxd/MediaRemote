@@ -1,0 +1,42 @@
+name: Release Windows executable
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release.yml']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (for example, v1.0.1)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.15.2'
+          architecture: x64
+      - name: Build MediaRemote.exe
+        run: |
+          python -m pip install pyinstaller==6.22.3
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python build_exe.py
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag || 'v1.0.0' }}
+        run: |
+          if ($env:RELEASE_TAG -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') {
+            throw 'Use a release tag such as v1.0.0.'
+          }
+          gh release create $env:RELEASE_TAG dist/MediaRemote.exe --target $env:GITHUB_SHA --title "MediaRemote $env:RELEASE_TAG" --notes "Portable Windows x64 build. Put config.json beside MediaRemote.exe, then double-click the executable."
+          exit $LASTEXITCODE

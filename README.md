@@ -6,7 +6,7 @@ MediaRemote runs in the Windows system tray and serves a small remote on your lo
 
 ## Quick start
 
-1. On your Windows PC, use the standalone `MediaRemote.exe`, or download [`media_remote_tray.pyw`](./media_remote_tray.pyw) to run with Python 3.
+1. On your Windows PC, [download `MediaRemote.exe` (x64)](https://github.com/thacxd/MediaRemote/releases/latest), or download [`media_remote_tray.pyw`](./media_remote_tray.pyw) to run with Python 3.
 2. Create `config.json` beside the executable or script and add your phone's Wi-Fi IPv4 address as shown below.
 3. Double-click the executable or script. The Media Remote icon appears in the system tray.
 4. Hover over the blue play icon in the Windows system tray to see the PC’s connection URL.
