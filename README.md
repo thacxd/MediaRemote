@@ -4,6 +4,15 @@
 
 MediaRemote runs in the Windows system tray and serves a remote on your local network. The standalone Windows executable includes everything you need to run it.
 
+## What’s new in v1.1
+
+- Edit allowed phone IP addresses from the Windows tray and apply changes without restarting.
+- Scan a QR code to open the remote in your phone’s browser.
+- See album art, playback status, and progress when the Windows player provides them. Drag the progress bar to seek in supported players.
+- Adjust Windows volume with a slider or mute it from the remote.
+
+To upgrade from v1.0, exit MediaRemote from the tray, replace `MediaRemote.exe` with the [latest Windows x64 download](https://github.com/thacxd/MediaRemote/releases/latest/download/MediaRemote.exe), and start it again. Keep `config.json` beside the executable to preserve your allowed IPs.
+
 ## Quick start
 
 1. On your Windows PC, [download `MediaRemote.exe` (x64)](https://github.com/thacxd/MediaRemote/releases/latest/download/MediaRemote.exe) and double-click it.
