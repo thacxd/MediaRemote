@@ -228,6 +228,16 @@ class Handler(BaseHTTPRequestHandler):
             content_type, data = image
             self.reply(200, data, content_type, cache="private, max-age=300")
 
+    def reply_playback(self, command):
+        try:
+            with self.server.media_key_lock:
+                if command != "/play" or not windows_media.query(windows_media.toggle_playback):
+                    media_key(KEYS[command])
+        except (OSError, AttributeError):
+            self.reply(503, "Windows could not confirm the playback command.")
+        else:
+            self.reply(204)
+
     def reply_seek(self, track, position):
         try:
             with self.server.media_key_lock:
@@ -270,9 +280,7 @@ class Handler(BaseHTTPRequestHandler):
         elif not post and (art := ART_PATH.fullmatch(command)):
             self.reply_art(art[1])
         elif post and command in KEYS:
-            with self.server.media_key_lock:
-                media_key(KEYS[command])
-            self.reply(204)
+            self.reply_playback(command)
         elif post and (seek := SEEK_PATH.fullmatch(command)):
             self.reply_seek(seek[1], seek[2])
         elif not post and command in ("/volume", "/audio"):

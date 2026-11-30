@@ -128,6 +128,16 @@ async def artwork(track):
         stream.close()
 
 
+async def toggle_playback():
+    try:
+        session = await current_session()
+        if session is None or not session.get_playback_info().controls.is_play_pause_toggle_enabled:
+            return False
+    except (OSError, AttributeError):
+        return False
+    return await wait_for(session.try_toggle_play_pause_async())
+
+
 async def seek(track, position):
     session = await current_session()
     if session is None:
