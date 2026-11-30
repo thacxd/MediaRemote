@@ -2,19 +2,19 @@
 
 **Control media on your Windows PC from your phone’s browser.**
 
-MediaRemote runs in the Windows system tray and serves a small remote on your local network. It uses Python’s standard library, so there are no packages to install.
+MediaRemote runs in the Windows system tray and serves a small remote on your local network. The standalone Windows executable includes everything you need to run MediaRemote.
 
 ## Quick start
 
-1. On your Windows PC, [download `MediaRemote.exe` (x64)](https://github.com/thacxd/MediaRemote/releases/latest), or download [`media_remote_tray.pyw`](./media_remote_tray.pyw) to run with Python 3.
-2. Create `config.json` beside the executable or script and add your phone's Wi-Fi IPv4 address as shown below.
-3. Double-click the executable or script. The Media Remote icon appears in the system tray.
+1. On your Windows PC, [download `MediaRemote.exe` (x64)](https://github.com/thacxd/MediaRemote/releases/latest/download/MediaRemote.exe).
+2. Create `config.json` beside `MediaRemote.exe` and add your phone's Wi-Fi IPv4 address as shown below.
+3. Double-click `MediaRemote.exe`. The Media Remote icon appears in the system tray.
 4. Hover over the blue play icon in the Windows system tray to see the PC’s connection URL.
 5. On a phone connected to the same local network, open the URL shown, such as `http://192.168.1.23:8765`.
 
 ## IP whitelist
 
-Create `config.json` in the same folder as `MediaRemote.exe` or `media_remote_tray.pyw`:
+Create `config.json` in the same folder as `MediaRemote.exe`:
 
 ```json
 {
@@ -40,7 +40,7 @@ Right-click the Media Remote tray icon and choose **Exit** to shut down the remo
 
 ## Troubleshooting
 
-If `127.0.0.1` is in `allowed_ips`, open `http://127.0.0.1:8765` on the PC to check that the remote is running. If your phone can’t connect, check that its current Wi-Fi IPv4 address is in `allowed_ips`, both devices are on the same subnet, and Windows Firewall allows MediaRemote (or Python when running the script) on your private network.
+If `127.0.0.1` is in `allowed_ips`, open `http://127.0.0.1:8765` on the PC to check that the remote is running. If your phone can’t connect, check that its current Wi-Fi IPv4 address is in `allowed_ips`, both devices are on the same subnet, and Windows Firewall allows `MediaRemote.exe` on your private network.
 
 ## Build the Windows executable
 
