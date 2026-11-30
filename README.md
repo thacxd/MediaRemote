@@ -41,8 +41,7 @@ Track title, artist, album, artwork, and playback progress come from the Windows
 | --- | --- |
 | **Previous / Next** | Skips tracks in the chosen media player when supported. |
 | **Play / Pause** | Toggles playback. |
-| **Windows volume** | Sets the Windows master volume. The **−2 / +2** buttons adjust it by two percentage points. |
-| **Mute / Unmute** | Toggles the Windows master mute. |
+| **Windows volume** | Shows the current Windows master volume. The **−2 / +2** buttons adjust it by two percentage points. |
 
 In **Automatic**, MediaRemote can use the Windows media keys if the current session cannot handle a playback command. With a source selected, commands stay with that source.
 
