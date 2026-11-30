@@ -47,7 +47,9 @@ Track title, artist, album, artwork, and playback progress come from the Windows
 
 Playback buttons use the active Windows media session when it accepts the command. MediaRemote can also fall back to the Windows media keys.
 
-When you pause a player from the browser remote, **Resume** targets that same Windows media session. Choose **Follow Windows** to switch back to whichever player Windows selects. If the paused session closes or its media changes, MediaRemote may need you to make that switch before resuming playback.
+Use **Media source** to choose a session Windows exposes, or choose **Automatic** to follow the current Windows player. The selected session provides Now Playing, artwork, and playback controls. The volume controls adjust the Windows master output.
+
+When you pause from the browser remote, **Resume** targets the session you paused. If it closes or its media changes, choose another source or **Automatic** to continue.
 
 Right-click the MediaRemote tray icon and choose **Exit** to shut down the remote.
 

@@ -1,11 +1,14 @@
 """Read the active Windows media session for the browser remote."""
 
 import asyncio
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
 import math
+from secrets import token_hex
+from threading import Lock
 
 
 MAX_ART_BYTES = 2 * 1024 * 1024
@@ -25,6 +28,27 @@ class PlaybackUnavailable(Exception):
     pass
 
 
+class SessionCatalog:
+    def __init__(self):
+        self.ids = OrderedDict()
+        self.lock = Lock()
+        self.manager = None
+
+    def identify(self, sessions):
+        with self.lock:
+            current = {}
+            for session in sessions:
+                if session not in self.ids:
+                    self.ids[session] = token_hex(16)
+                self.ids.move_to_end(session)
+                current[self.ids[session]] = session
+            while len(self.ids) > max(128, len(current)):
+                self.ids.popitem(last=False)
+        return current
+
+
+catalog = SessionCatalog()
+
 async def wait_for(operation):
     try:
         return await asyncio.wait_for(operation, timeout=1)
@@ -33,11 +57,67 @@ async def wait_for(operation):
         raise
 
 
-async def current_session():
+async def session_manager():
     from winrt.windows.media.control import GlobalSystemMediaTransportControlsSessionManager
 
+    manager = catalog.manager
+    if manager is not None:
+        return manager
     manager = await wait_for(GlobalSystemMediaTransportControlsSessionManager.request_async())
-    return manager.get_current_session()
+    with catalog.lock:
+        if catalog.manager is None:
+            catalog.manager = manager
+        return catalog.manager
+
+
+async def current_session():
+    manager = await session_manager()
+    try:
+        return manager.get_current_session()
+    except OSError:
+        discard_manager(manager)
+        raise
+
+
+async def available_sessions():
+    manager = await session_manager()
+    try:
+        return catalog.identify(manager.get_sessions())
+    except OSError:
+        discard_manager(manager)
+        raise
+
+
+def discard_manager(manager):
+    with catalog.lock:
+        if catalog.manager is manager:
+            catalog.manager = None
+
+
+async def describe_session(source, session):
+    try:
+        app = session.source_app_user_model_id
+    except (OSError, AttributeError):
+        app = ""
+    # Desktop players commonly expose an executable name. Store apps expose a package ID.
+    name = app.rsplit("\\", 1)[-1].split("!", 1)[0].split("_", 1)[0]
+    name = name.rstrip(".").removesuffix(".exe")
+    app_name = {"chrome": "Chrome", "msedge": "Edge", "firefox": "Firefox"}.get(name.lower(), name)
+    try:
+        info, _ = await track_details(session)
+        title = info["title"]
+    except (OSError, AttributeError):
+        title = ""
+    return {"id": source, "app": app_name or "Media session", "title": title}
+
+
+async def list_sessions():
+    sessions = await available_sessions()
+    return await asyncio.gather(*(describe_session(source, session) for source, session in sessions.items()))
+
+
+async def find_session(source):
+    return (await available_sessions()).get(source)
 
 
 def query(operation, *args):
@@ -193,16 +273,16 @@ async def send_transport_command(command, session=None):
     return await wait_for(getattr(session, method)())
 
 
-async def toggle_for_browser(paused, remember):
+async def toggle_for_browser(paused, remember, session=None):
     if paused is not None:
         session = paused.session
         if paused.track is not None:
             try:
                 info, _ = await track_details(session)
             except (OSError, AttributeError) as error:
-                raise PlaybackUnavailable("The paused media is unavailable. Choose Follow Windows to switch.") from error
+                raise PlaybackUnavailable("The paused media is unavailable. Select a media source to switch.") from error
             if info["track"] != paused.track:
-                raise PlaybackUnavailable("The paused media has changed. Choose Follow Windows to switch.")
+                raise PlaybackUnavailable("The paused media has changed. Select a media source to switch.")
         playback = session.get_playback_info()
         controls = playback.controls
         status = playback.playback_status.name
@@ -213,12 +293,13 @@ async def toggle_for_browser(paused, remember):
         else:
             changed = status == "PLAYING"
         if not changed:
-            raise PlaybackUnavailable("The paused player could not resume. Choose Follow Windows to switch.")
+            raise PlaybackUnavailable("The paused player could not resume. Select a media source to switch.")
         remember(None)
         return True
 
     try:
-        session = await current_session()
+        if session is None:
+            session = await current_session()
         playback = session.get_playback_info() if session is not None else None
     except (OSError, AttributeError):
         return False

@@ -6,36 +6,74 @@ import secrets
 NONCE = secrets.token_urlsafe(16)
 PAGE = """<!doctype html>
 <html lang="en"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101615">
 <title>MediaRemote</title>
 <style nonce="@nonce@">
-  :root { color-scheme:dark; background:#14171e; color:#f1f4ff; font:16px system-ui,sans-serif }
-  main { max-width:420px; margin:24px auto; padding:0 16px }
-  h1 { margin:0 0 16px; font-size:20px }
+  :root {
+    color-scheme:dark; background:#101615; color:#f5f8f6;
+    font:16px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+    --muted:#a9bbb4; --accent:#b9f2cc; --surface:#192522; --line:#344842;
+  }
+  * { box-sizing:border-box }
+  body { margin:0; min-height:100dvh; background:radial-gradient(ellipse at top,#23382f,#101615 75%) }
+  main {
+    max-width:458px; margin:auto;
+    padding:calc(20px + env(safe-area-inset-top)) 24px calc(20px + env(safe-area-inset-bottom));
+  }
+  h1 { margin:0; font-size:17px; font-weight:700; letter-spacing:.01em }
   [hidden] { display:none !important }
-  .media { display:grid; grid-template-columns:80px minmax(0,1fr); align-items:center; gap:14px }
-  .cover { position:relative; display:grid; place-items:center; width:80px; height:80px;
-    overflow:hidden; border-radius:12px; background:#272f42; color:#aeccff; font-size:28px }
+  .top { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:18px }
+  .source { display:grid; gap:4px; min-width:0; width:56%; color:var(--muted); font-size:12px }
+  select {
+    width:100%; min-height:44px; padding:0 8px; border:1px solid var(--line);
+    border-radius:12px; background:var(--surface); color:#f5f8f6; font:inherit; font-size:16px; text-overflow:ellipsis;
+  }
+  .cover {
+    position:relative; display:grid; place-items:center; margin:0 auto 20px;
+    width:min(100%, min(380px, 45vh)); aspect-ratio:1; overflow:hidden;
+    background:linear-gradient(145deg,#456955,#253c35 66%,#172621);
+    border-radius:20px; color:#b4d7c6; box-shadow:0 18px 40px #080d0bb0;
+    font-size:clamp(42px,13vw,84px);
+  }
   .cover img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover }
   #title, #details { margin:0; overflow-wrap:anywhere }
-  #title { font-size:22px; line-height:1.15 }
-  #details { margin-top:5px; color:#c3cbe0 }
-  .row { display:grid; grid-template-columns:1fr 1.2fr 1fr; gap:8px; margin:12px 0 }
-  button { min-height:48px; padding:6px; background:#272f42; color:inherit; font:inherit;
-    border:1px solid #58617a; border-radius:10px; touch-action:manipulation }
-  button:active { background:#3c4863 }
-  .play { background:#adbeff; color:#111c39 }
+  #title { font-size:clamp(23px,6vw,32px); line-height:1.13; letter-spacing:-.025em }
+  #details { margin-top:7px; color:var(--muted); line-height:1.35 }
+  button {
+    min-height:44px; padding:0 14px; border:1px solid var(--line); border-radius:99px;
+    background:var(--surface); color:inherit; font:inherit; touch-action:manipulation;
+  }
+  button:active { filter:brightness(1.25) }
   button:disabled, input:disabled { opacity:.55 }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:3px }
+  .transport { display:flex; justify-content:center; align-items:center; gap:27px; margin:16px 0 21px }
+  .transport button { display:grid; place-items:center; width:54px; height:54px; padding:0 }
+  .transport .play { width:68px; height:68px; border:0; background:var(--accent); color:#10291c }
+  .glyph { display:block; width:24px; height:24px; position:relative }
+  .glyph::before { content:""; position:absolute; inset:2px; background:currentColor }
+  .glyph-play::before { clip-path:polygon(25% 0,100% 50%,25% 100%) }
+  .glyph-pause::before { clip-path:polygon(12% 0,38% 0,38% 100%,12% 100%,12% 0,62% 0,88% 0,88% 100%,62% 100%,62% 0) }
+  .glyph-next::before { clip-path:polygon(0 0,70% 50%,0 100%,0 0,78% 0,100% 0,100% 100%,78% 100%,78% 0) }
+  .glyph-prev { transform:scaleX(-1) }
   .times, .volume-title { display:flex; justify-content:space-between; align-items:center; gap:8px }
-  .times, output { color:#c3cbe0; font-variant-numeric:tabular-nums }
-  #timeline, .volume { margin-top:16px }
-  .volume { padding-top:12px; border-top:1px solid #373f51 }
-  progress, input[type=range] { width:100%; margin:4px 0; accent-color:#adbeff }
-  input[type=range] { height:32px }
-  #message { color:#ffbdad; overflow-wrap:anywhere }
+  .times, output { color:var(--muted); font-size:13px; font-variant-numeric:tabular-nums }
+  #timeline { margin-top:14px }
+  .volume { padding:14px 16px 12px; border:1px solid var(--line); border-radius:18px; background:#192522 }
+  .volume-title { font-size:14px; font-weight:600 }
+  .volume-buttons { display:flex; gap:7px }
+  .volume-buttons button { flex:1; font-size:14px }
+  progress, input[type=range] { width:100%; margin:0; accent-color:var(--accent) }
+  input[type=range] { height:36px; display:block }
+  progress { height:8px; margin:15px 0 12px; display:block }
+  #message { color:#ffbdad; margin:12px 0 0; font-size:14px; overflow-wrap:anywhere }
+  #message:empty { display:none }
 </style>
 <main>
-  <h1>MediaRemote</h1>
+  <header class="top">
+    <h1>MediaRemote</h1>
+    <label class="source" for="source">Media source<select id="source"><option value="">Automatic</option></select></label>
+  </header>
   <section class="media" aria-label="Now playing">
     <div class="cover" aria-hidden="true"><span>&#9835;</span><img id="artwork" alt="" hidden></div>
     <div><h2 id="title">No track information</h2><p id="details" hidden></p></div>
@@ -45,16 +83,15 @@ PAGE = """<!doctype html>
     <progress id="progress" aria-label="Playback position"></progress>
     <div class="times"><span id="elapsed"></span><span id="duration"></span></div>
   </div>
-  <div class="row">
-    <button data-action="/previous">Previous</button>
-    <button class="play" id="play" data-action="/play">Play / Pause</button>
-    <button data-action="/next">Next</button>
+  <div class="transport">
+    <button data-action="/previous" aria-label="Previous"><span class="glyph glyph-next glyph-prev" aria-hidden="true"></span></button>
+    <button class="play" id="play" data-action="/play" aria-label="Play / Pause"><span id="play-glyph" class="glyph glyph-play" aria-hidden="true"></span></button>
+    <button data-action="/next" aria-label="Next"><span class="glyph glyph-next" aria-hidden="true"></span></button>
   </div>
-  <button id="follow-windows" data-action="/follow-windows" hidden>Follow Windows</button>
   <section class="volume" aria-label="Windows volume">
     <div class="volume-title"><label for="volume">Windows volume</label><output id="level">&mdash;</output></div>
     <input id="volume" type="range" min="0" max="100" value="0" disabled>
-    <div class="row">
+    <div class="volume-buttons">
       <button data-action="/down" aria-label="Decrease volume by 2 percentage points">&minus;2</button>
       <button id="mute" data-action="/mute" aria-pressed="false" disabled>Mute</button>
       <button data-action="/up" aria-label="Increase volume by 2 percentage points">+2</button>
@@ -65,7 +102,8 @@ PAGE = """<!doctype html>
 <script nonce="@nonce@">
   const byId = id => document.getElementById(id);
   const play = byId('play');
-  const followWindows = byId('follow-windows');
+  const playGlyph = byId('play-glyph');
+  const sourcePicker = byId('source');
   const seek = byId('seek');
   const volume = byId('volume');
   const mute = byId('mute');
@@ -74,7 +112,7 @@ PAGE = """<!doctype html>
   const progress = byId('progress');
   const elapsedTime = byId('elapsed');
   const durationTime = byId('duration');
-  const errors = { playback: '', volume: '', audio: '', track: '' };
+  const errors = { playback: '', volume: '', audio: '', track: '', sources: '' };
   const queues = { playback: Promise.resolve(), volume: Promise.resolve() };
   const pending = { playback: 0, volume: 0 };
   const editing = { seek: false, volume: false };
@@ -91,11 +129,43 @@ PAGE = """<!doctype html>
     crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')
   ).join('');
   let resumePending = savedPlayback.resumePending === true;
+  let selectedSource = /^[0-9a-f]{32}$/.test(savedPlayback.selectedSource) ? savedPlayback.selectedSource : '';
+  let sources = [];
+  let renderedSources = '';
+  let readingSources = false;
+
+  function showSources() {
+    const value = !selectedSource && resumePending ? 'paused' : selectedSource;
+    const signature = JSON.stringify([sources, value]);
+    if (signature === renderedSources) {
+      sourcePicker.value = value;
+      return;
+    }
+    renderedSources = signature;
+    const options = [new Option('Automatic', '')];
+    if (value === 'paused') {
+      const paused = new Option('Paused session', 'paused');
+      paused.disabled = true;
+      options.push(paused);
+    }
+    for (const { id, app, title } of sources) {
+      options.push(new Option(title ? app + ' · ' + title : app, id));
+    }
+    if (selectedSource && !sources.some(({ id }) => id === selectedSource)) {
+      const missing = new Option('Unavailable session', selectedSource);
+      missing.disabled = true;
+      options.push(missing);
+    }
+    sourcePicker.replaceChildren(...options);
+    sourcePicker.value = value;
+  }
 
   function setResumePending(value) {
     resumePending = value;
-    followWindows.hidden = !value;
-    try { sessionStorage.setItem('mediaRemotePlayback', JSON.stringify({ clientId, resumePending })); } catch {}
+    try {
+      sessionStorage.setItem('mediaRemotePlayback', JSON.stringify({ clientId, resumePending, selectedSource }));
+    } catch {}
+    showSources();
   }
   setResumePending(resumePending);
 
@@ -112,6 +182,7 @@ PAGE = """<!doctype html>
       const headers = { 'X-Media-Client': clientId };
       if (command) headers['X-Media-Remote'] = '1';
       if (resumePending) headers['X-Media-Resume'] = '1';
+      if (selectedSource) headers['X-Media-Source'] = selectedSource;
       const response = await fetch(path, {
         method: command ? 'POST' : 'GET',
         headers,
@@ -144,11 +215,13 @@ PAGE = """<!doctype html>
     mute.textContent = data.muted ? 'Unmute' : 'Mute';
   }
 
-  function queue(key, path) {
+  function queue(key, path, nextSource) {
     const deadline = performance.now() + 4000;
     pending[key]++;
-    if (key === 'playback') trackRequest++;
-    else audioRevision++;
+    if (key === 'playback') {
+      trackRequest++;
+      sourcePicker.disabled = true;
+    } else audioRevision++;
     queues[key] = queues[key].then(async () => {
       const wasPlaying = path === '/play' ? state.playing : undefined;
       let succeeded = false;
@@ -159,7 +232,11 @@ PAGE = """<!doctype html>
           else audioDetails(data);
           showError('audio', '');
         }
-        if (path === '/follow-windows') setResumePending(false);
+        if (path === '/select-source') {
+          selectedSource = nextSource;
+          setResumePending(false);
+          showTrack({});
+        }
         if (path === '/play' && typeof data?.resumePending === 'boolean') setResumePending(data.resumePending);
         showError(key, '');
         succeeded = true;
@@ -168,7 +245,11 @@ PAGE = """<!doctype html>
       } finally {
         pending[key]--;
         if (!pending[key]) {
-          if (key === 'playback') void refreshTrack(succeeded ? wasPlaying : undefined);
+          if (key === 'playback') {
+            showSources();
+            sourcePicker.disabled = false;
+            void refreshTrack(succeeded ? wasPlaying : undefined);
+          }
           if (key === 'volume' && errors[key]) void refreshAudio();
         }
       }
@@ -181,6 +262,9 @@ PAGE = """<!doctype html>
       queue(['/up', '/down', '/mute'].includes(path) ? 'volume' : 'playback', path);
     });
   }
+
+  sourcePicker.addEventListener('change', () => queue('playback', '/select-source', sourcePicker.value));
+  sourcePicker.addEventListener('focus', () => { void refreshSources(); });
 
   volume.addEventListener('input', () => {
     editing.volume = true;
@@ -241,9 +325,12 @@ PAGE = """<!doctype html>
     byId('details').textContent = details;
     byId('details').hidden = !details;
     if (data.resumePending && !resumePending) setResumePending(true);
-    play.textContent = resumePending ? 'Resume' : data.playing == null ? 'Play / Pause' : data.playing ? 'Pause' : 'Play';
+    const action = resumePending ? 'Resume' : data.playing == null ? 'Play / Pause' : data.playing ? 'Pause' : 'Play';
+    play.setAttribute('aria-label', action);
+    playGlyph.className = 'glyph ' + (action === 'Pause' ? 'glyph-pause' : 'glyph-play');
 
-    const path = data.artwork && data.track ? '/art/' + data.track + '/' + clientId : '';
+    const sourceSuffix = selectedSource ? '/' + selectedSource : '';
+    const path = data.artwork && data.track ? '/art/' + data.track + '/' + clientId + sourceSuffix : '';
     if (artPath !== path || (path && artworkRetryAt && performance.now() >= artworkRetryAt)) {
       artPath = path;
       artworkRetryAt = 0;
@@ -309,7 +396,21 @@ PAGE = """<!doctype html>
     }
   }
 
-  function refresh() { void refreshAudio(); void refreshTrack(); }
+  async function refreshSources() {
+    if (readingSources) return;
+    readingSources = true;
+    try {
+      sources = await request('/sessions');
+      if (!pending.playback) showSources();
+      showError('sources', '');
+    } catch (error) {
+      showError('sources', error.message);
+    } finally {
+      readingSources = false;
+    }
+  }
+
+  function refresh() { void refreshAudio(); void refreshTrack(); void refreshSources(); }
   document.addEventListener('visibilitychange', () => {
     updatePositionTimer();
     if (!document.hidden) refresh();

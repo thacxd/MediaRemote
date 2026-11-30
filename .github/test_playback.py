@@ -39,6 +39,24 @@ class PlaybackTest(unittest.TestCase):
 
 
 class MediaSessionTest(unittest.IsolatedAsyncioTestCase):
+    def test_catalog_keeps_separate_ids_for_sessions_from_the_same_app(self):
+        from dataclasses import dataclass
+
+        @dataclass(frozen=True)
+        class Session:
+            identity: int
+            source_app_user_model_id: str = "Chrome"
+
+        catalog = windows_media.SessionCatalog()
+        music, video = Session(1), Session(2)
+        listed = catalog.identify([music, video])
+        self.assertEqual(list(listed.values()), [music, video])
+        self.assertEqual(
+            catalog.identify([Session(2), Session(1)]),
+            listed,
+        )
+        self.assertEqual(list(catalog.identify([Session(1)])), [next(iter(listed))])
+
     async def test_resume_uses_the_paused_session_after_windows_switches(self):
         controls = SimpleNamespace(is_pause_enabled=True, is_play_enabled=True)
         music = SimpleNamespace(
