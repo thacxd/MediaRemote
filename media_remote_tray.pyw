@@ -14,6 +14,7 @@ PORT = 8765
 KEYS = {"/previous": 0xB1, "/play": 0xB3, "/next": 0xB0}
 STEPS = {"/down": -2, "/up": 2}
 NONCE = secrets.token_urlsafe(16)
+SHARED_IPV4 = ipaddress.IPv4Network("100.64.0.0/10")
 
 PAGE = """<!doctype html>
 <html lang="en"><meta charset="utf-8">
@@ -54,12 +55,19 @@ PAGE = """<!doctype html>
   const queues = {playback: Promise.resolve(), volume: Promise.resolve()};
 
   function send(command) {
+    const deadline = performance.now() + 4000;
     pending++;
     const queueName = command && command !== 'up' && command !== 'down' ? 'playback' : 'volume';
     queues[queueName] = queues[queueName].then(async () => {
       const abort = new AbortController();
-      const timeout = setTimeout(() => abort.abort(), 4000);
+      let timeout;
       try {
+        const remaining = deadline - performance.now();
+        if (remaining <= 0) {
+          message.textContent = 'Request timed out.';
+          return;
+        }
+        timeout = setTimeout(() => abort.abort(), remaining);
         const response = await fetch(command ? '/' + command : '/volume', {
           method: command ? 'POST' : 'GET',
           headers: { 'X-Media-Remote': '1' },
@@ -69,7 +77,7 @@ PAGE = """<!doctype html>
         message.textContent = response.ok ? '' : value;
         if (response.status === 200 && volume.textContent !== value + '%') volume.textContent = value + '%';
       } catch {
-        message.textContent = 'Cannot reach the PC.';
+        message.textContent = abort.signal.aborted ? 'Request timed out.' : 'Cannot reach the PC.';
       } finally {
         clearTimeout(timeout);
         pending--;
@@ -103,7 +111,7 @@ def local_subnets():
         network = ipaddress.IPv4Network((address, str(mask)), strict=False)
         if address.is_loopback:
             subnets[str(address)] = ipaddress.IPv4Network((address, 32))
-        elif network.prefixlen < 32 and network.is_private:
+        elif network.prefixlen < 32 and (network.is_private or network.subnet_of(SHARED_IPV4)):
             subnets[str(address)] = network
     return subnets
 
