@@ -246,6 +246,9 @@ class Handler(BaseHTTPRequestHandler):
                     self.reply(409, "The paused media has changed. Select a media source to switch.")
                     return
                 metadata.update(playing=False, rate=0, resumePending=True)
+        except windows_media.SessionChanging:
+            self.reply(202, json.dumps({"changingTrack": True}), "application/json")
+            return
         except windows_media.PlaybackUnavailable as error:
             self.reply(409, str(error))
             return
@@ -275,6 +278,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, data, content_type, cache="private, max-age=300")
 
     def reply_playback(self, command, client=None, resume_expected=False, source=None):
+        selected_skip = bool(source and command in ("/next", "/previous"))
         try:
             with self.server.media_key_lock:
                 paused = self.server.paused_sessions.get(client) if client else None
@@ -282,16 +286,21 @@ class Handler(BaseHTTPRequestHandler):
                     raise windows_media.PlaybackUnavailable(
                         "The paused session is no longer available. Select a media source to switch."
                     )
-                selected = self.selected_session(source) if source else None
-                if command == "/play" and client:
-                    changed = windows_media.query(
-                        windows_media.toggle_for_browser, paused,
-                        lambda session: self.server.remember_paused(client, session), selected,
-                    )
+                if selected_skip:
+                    changed = windows_media.query(windows_media.skip_selected, source, command)
+                    if changed and paused:
+                        self.server.remember_paused(client, None)
                 else:
-                    session = paused.session if paused else selected
-                    args = (command, session) if session is not None else (command,)
-                    changed = windows_media.query(windows_media.send_transport_command, *args)
+                    selected = self.selected_session(source) if source else None
+                    if command == "/play" and client:
+                        changed = windows_media.query(
+                            windows_media.toggle_for_browser, paused,
+                            lambda session: self.server.remember_paused(client, session), selected,
+                        )
+                    else:
+                        session = paused.session if paused else selected
+                        args = (command, session) if session is not None else (command,)
+                        changed = windows_media.query(windows_media.send_transport_command, *args)
                 if not changed:
                     if paused or source:
                         raise windows_media.PlaybackUnavailable("The selected player declined the command.")
@@ -302,8 +311,10 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, AttributeError):
             self.reply(503, "Windows could not confirm the playback command.")
         else:
-            if command == "/play" and client:
-                self.reply(200, json.dumps({"resumePending": resume_pending}), "application/json")
+            if client and (command == "/play" or selected_skip):
+                self.reply(200, json.dumps({
+                    "resumePending": resume_pending, "changingTrack": selected_skip,
+                }), "application/json")
             else:
                 self.reply(204)
 

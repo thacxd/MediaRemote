@@ -68,7 +68,7 @@ PAGE = """<!doctype html>
   .times, .volume-title { display:flex; justify-content:space-between; align-items:center; gap:8px }
   .times, output { color:var(--muted); font-size:13px; font-variant-numeric:tabular-nums }
   #timeline { margin-top:8px }
-  .volume { padding:9px 10px 8px; border:1px solid var(--line); border-radius:16px; background:var(--surface) }
+  .volume { padding:9px 0 8px }
   .volume-title { font-size:14px; font-weight:600 }
   .volume-buttons { display:flex; gap:7px }
   .volume-buttons button { flex:1; font-size:14px; background:#372d37; border-color:transparent }
@@ -146,10 +146,11 @@ PAGE = """<!doctype html>
   let sources = [];
   let renderedSources = '';
   let readingSources = false;
+  let sourceChanging = false;
 
   function showSources() {
     const value = !selectedSource && resumePending ? 'paused' : selectedSource;
-    const signature = JSON.stringify([sources, value]);
+    const signature = JSON.stringify([sources, value, sourceChanging]);
     if (signature === renderedSources) {
       sourcePicker.value = value;
       return;
@@ -165,7 +166,7 @@ PAGE = """<!doctype html>
       options.push(new Option(title ? app + ' · ' + title : app, id));
     }
     if (selectedSource && !sources.some(({ id }) => id === selectedSource)) {
-      const missing = new Option('Unavailable session', selectedSource);
+      const missing = new Option(sourceChanging ? 'Changing track…' : 'Unavailable session', selectedSource);
       missing.disabled = true;
       options.push(missing);
     }
@@ -237,6 +238,8 @@ PAGE = """<!doctype html>
     } else audioRevision++;
     queues[key] = queues[key].then(async () => {
       const wasPlaying = path === '/play' ? state.playing : undefined;
+      const previousTrack = state.track;
+      let changeUntil = 0;
       let succeeded = false;
       try {
         const data = await request(path, true, deadline - performance.now());
@@ -250,10 +253,15 @@ PAGE = """<!doctype html>
         }
         if (path === '/select-source') {
           selectedSource = nextSource;
+          sourceChanging = false;
           setResumePending(false);
           showTrack({});
         }
-        if (path === '/play' && typeof data?.resumePending === 'boolean') setResumePending(data.resumePending);
+        if (data?.changingTrack) {
+          sourceChanging = true;
+          changeUntil = performance.now() + 6000;
+        }
+        if (typeof data?.resumePending === 'boolean') setResumePending(data.resumePending);
         showError(key, '');
         succeeded = true;
       } catch (error) {
@@ -268,7 +276,7 @@ PAGE = """<!doctype html>
           if (key === 'playback') {
             showSources();
             sourcePicker.disabled = false;
-            void refreshTrack(succeeded ? wasPlaying : undefined);
+            void refreshTrack(succeeded ? wasPlaying : undefined, previousTrack, changeUntil);
           }
           if (key === 'volume' && errors[key]) void refreshAudio();
         }
@@ -405,22 +413,28 @@ PAGE = """<!doctype html>
     updatePositionTimer();
   }
 
-  async function refreshTrack(wasPlaying) {
+  async function refreshTrack(wasPlaying, previousTrack, changeUntil = 0) {
     if (pending.playback) return;
     const id = ++trackRequest;
     try {
       const data = await request('/now-playing');
       if (id !== trackRequest) return;
-      showTrack(data);
+      sourceChanging = data.changingTrack === true ||
+        (changeUntil > performance.now() && (!data.track || data.track === previousTrack));
+      showSources();
+      if (!data.changingTrack) showTrack(data);
       showError('track', '');
       // Some players acknowledge Play/Pause before publishing the new state.
-      if (seekPreview?.confirmUntil || (typeof wasPlaying === 'boolean' && data.playing !== !wasPlaying)) {
+      if (sourceChanging || seekPreview?.confirmUntil ||
+          (typeof wasPlaying === 'boolean' && data.playing !== !wasPlaying)) {
         setTimeout(() => {
-          if (id === trackRequest && !document.hidden) void refreshTrack();
-        }, seekPreview ? 300 : 500);
+          if (id === trackRequest && !document.hidden) void refreshTrack(undefined, previousTrack, changeUntil);
+        }, sourceChanging || seekPreview ? 300 : 500);
       }
     } catch (error) {
       if (id !== trackRequest) return;
+      sourceChanging = false;
+      showSources();
       showTrack({});
       showError('track', error.message);
     }

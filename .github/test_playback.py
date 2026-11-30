@@ -57,6 +57,23 @@ class MediaSessionTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(list(catalog.identify([Session(1)])), [next(iter(listed))])
 
+    def test_skip_keeps_source_id_only_for_an_unambiguous_replacement(self):
+        class Session:
+            source_app_user_model_id = "Chrome"
+
+        catalog = windows_media.SessionCatalog()
+        music, video, replacement, unrelated = Session(), Session(), Session(), Session()
+        previous = catalog.identify([music, video])
+        source, sibling = previous
+        catalog.track_skip(source, previous)
+
+        self.assertEqual(catalog.identify([video]), {sibling: video})
+        self.assertTrue(catalog.is_changing(source))
+        self.assertNotIn(source, catalog.identify([replacement]))
+        self.assertNotIn(source, catalog.identify([video, replacement, unrelated]))
+        self.assertEqual(catalog.identify([video, replacement]), {sibling: video, source: replacement})
+        self.assertFalse(catalog.is_changing(source))
+
     async def test_resume_uses_the_paused_session_after_windows_switches(self):
         controls = SimpleNamespace(is_pause_enabled=True, is_play_enabled=True)
         music = SimpleNamespace(
