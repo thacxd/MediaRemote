@@ -1,4 +1,5 @@
 import runpy
+import sys
 import threading
 from types import SimpleNamespace
 import unittest
@@ -8,41 +9,98 @@ import windows_media
 
 
 class PlaybackTest(unittest.TestCase):
-    def test_play_pause_uses_the_session_and_falls_back_only_when_safe(self):
+    def test_transport_falls_back_only_when_safe(self):
         app = runpy.run_path("media_remote_tray.pyw")
         reply_playback = app["Handler"].reply_playback
         handler = SimpleNamespace(
             server=SimpleNamespace(media_key_lock=threading.Lock()),
             reply=Mock(),
         )
-        cases = [
-            (True, False, 204),
-            (False, True, 204),
-            (TimeoutError(), False, 503),
-        ]
-        for result, use_media_key, status in cases:
-            with self.subTest(result=result), patch.object(windows_media, "query") as query:
+        for command, result, use_media_key, status in (
+            ("/play", True, False, 204),
+            ("/next", False, True, 204),
+            ("/previous", TimeoutError(), False, 503),
+        ):
+            with self.subTest(command=command), patch.object(windows_media, "query") as query:
                 if isinstance(result, Exception):
                     query.side_effect = result
                 else:
                     query.return_value = result
                 handler.reply.reset_mock()
                 with patch.dict(reply_playback.__globals__, media_key=Mock()) as globals_:
-                    reply_playback(handler, "/play")
-                    query.assert_called_once_with(windows_media.toggle_playback)
-                    self.assertEqual(globals_["media_key"].called, use_media_key)
+                    reply_playback(handler, command)
+                    query.assert_called_once_with(windows_media.send_transport_command, command)
+                    media_key = globals_["media_key"]
+                    if use_media_key:
+                        media_key.assert_called_once_with(app["KEYS"][command])
+                    else:
+                        media_key.assert_not_called()
                     self.assertEqual(handler.reply.call_args.args[0], status)
 
 
 class MediaSessionTest(unittest.IsolatedAsyncioTestCase):
-    async def test_toggle_targets_the_current_session(self):
-        controls = SimpleNamespace(is_play_pause_toggle_enabled=True)
+    async def test_transport_uses_supported_commands(self):
+        controls = SimpleNamespace(
+            is_play_pause_toggle_enabled=True, is_pause_enabled=True,
+            is_play_enabled=True, is_next_enabled=True, is_previous_enabled=False,
+        )
+        playback = SimpleNamespace(controls=controls, playback_status=SimpleNamespace(name="PLAYING"))
         session = SimpleNamespace(
-            get_playback_info=lambda: SimpleNamespace(controls=controls),
+            get_playback_info=lambda: playback,
             try_toggle_play_pause_async=AsyncMock(return_value=True),
+            try_pause_async=AsyncMock(return_value=True),
+            try_play_async=AsyncMock(return_value=True),
+            try_skip_next_async=AsyncMock(return_value=True),
+            try_skip_previous_async=AsyncMock(return_value=True),
         )
         with patch.object(windows_media, "current_session", return_value=session):
-            self.assertTrue(await windows_media.toggle_playback())
+            self.assertTrue(await windows_media.send_transport_command("/play"))
             controls.is_play_pause_toggle_enabled = False
-            self.assertFalse(await windows_media.toggle_playback())
+            self.assertTrue(await windows_media.send_transport_command("/play"))
+            playback.playback_status.name = "PAUSED"
+            self.assertTrue(await windows_media.send_transport_command("/play"))
+            self.assertTrue(await windows_media.send_transport_command("/next"))
+            self.assertFalse(await windows_media.send_transport_command("/previous"))
         session.try_toggle_play_pause_async.assert_awaited_once()
+        session.try_pause_async.assert_awaited_once()
+        session.try_play_async.assert_awaited_once()
+        session.try_skip_next_async.assert_awaited_once()
+        session.try_skip_previous_async.assert_not_awaited()
+
+    def test_playback_status_survives_missing_timeline(self):
+        playback = SimpleNamespace(playback_status=SimpleNamespace(name="PLAYING"), playback_rate=None)
+        session = SimpleNamespace(
+            get_playback_info=lambda: playback,
+            get_timeline_properties=Mock(side_effect=OSError),
+        )
+        self.assertEqual(windows_media.playback_details(session), {"playing": True})
+        playback.playback_status.name = "CHANGING"
+        self.assertEqual(windows_media.playback_details(session), {"playing": None})
+
+
+class ArtworkTest(unittest.TestCase):
+    def test_recognizes_supported_images_by_content(self):
+        for data, expected in (
+            (b"\x89PNG\r\n\x1a\n", "image/png"),
+            (b"\xff\xd8\xff", "image/jpeg"),
+            (b"GIF89a", "image/gif"),
+            (b"RIFF\x00\x00\x00\x00WEBP", "image/webp"),
+            (b"<svg>", None),
+        ):
+            with self.subTest(expected=expected):
+                self.assertEqual(windows_media.artwork_type(data), expected)
+
+    @unittest.skipUnless(sys.platform == "win32", "Requires Windows Runtime")
+    def test_reads_bytes_through_real_winrt_stream(self):
+        from winrt.windows.storage.streams import DataWriter, InMemoryRandomAccessStream
+
+        data = b"\x89PNG\r\n\x1a\nmedia remote"
+
+        async def roundtrip():
+            with InMemoryRandomAccessStream() as stream:
+                with DataWriter(stream.get_output_stream_at(0)) as writer:
+                    writer.write_bytes(data)
+                    await writer.store_async()
+                return await windows_media.read_artwork(stream)
+
+        self.assertEqual(windows_media.query(roundtrip), data)

@@ -68,6 +68,10 @@ PAGE = """<!doctype html>
   const volume = byId('volume');
   const mute = byId('mute');
   const artwork = byId('artwork');
+  const timeline = byId('timeline');
+  const progress = byId('progress');
+  const elapsedTime = byId('elapsed');
+  const durationTime = byId('duration');
   const errors = { playback: '', volume: '', audio: '', track: '' };
   const queues = { playback: Promise.resolve(), volume: Promise.resolve() };
   const pending = { playback: 0, volume: 0 };
@@ -77,6 +81,8 @@ PAGE = """<!doctype html>
   let trackRequest = 0;
   let audioRevision = 0;
   let artPath = '';
+  let artworkRetryAt = 0;
+  let positionTimer;
 
   function showError(source, error) {
     errors[source] = error;
@@ -126,6 +132,8 @@ PAGE = """<!doctype html>
     if (key === 'playback') trackRequest++;
     else audioRevision++;
     queues[key] = queues[key].then(async () => {
+      const wasPlaying = path === '/play' ? state.playing : undefined;
+      let succeeded = false;
       try {
         const data = await request(path, true, deadline - performance.now());
         if (key === 'volume') {
@@ -134,12 +142,13 @@ PAGE = """<!doctype html>
           showError('audio', '');
         }
         showError(key, '');
+        succeeded = true;
       } catch (error) {
         showError(key, error.message);
       } finally {
         pending[key]--;
         if (!pending[key]) {
-          if (key === 'playback') void refreshTrack();
+          if (key === 'playback') void refreshTrack(succeeded ? wasPlaying : undefined);
           if (key === 'volume' && errors[key]) void refreshAudio();
         }
       }
@@ -164,12 +173,15 @@ PAGE = """<!doctype html>
   volume.addEventListener('pointercancel', () => { editing.volume = false; void refreshAudio(); });
   seek.addEventListener('input', () => { editing.seek = true; drawPosition(); });
   seek.addEventListener('change', () => {
-    if (editing.seek && state.seekable) queue('playback', '/seek/' + state.track + '/' + seek.value);
+    if (editing.seek && !seek.hidden) queue('playback', '/seek/' + state.track + '/' + Number(seek.value) * 1000);
     editing.seek = false;
   });
   seek.addEventListener('pointercancel', () => { editing.seek = false; drawPosition(); });
   artwork.addEventListener('load', () => { artwork.hidden = false; });
-  artwork.addEventListener('error', () => { artwork.hidden = true; });
+  artwork.addEventListener('error', () => {
+    artwork.hidden = true;
+    if (artPath) artworkRetryAt = performance.now() + 15000;
+  });
 
   function secondsLabel(value) {
     const total = Math.max(0, Math.floor(value));
@@ -179,16 +191,25 @@ PAGE = """<!doctype html>
   }
 
   function drawPosition() {
-    if (byId('timeline').hidden) return;
+    if (timeline.hidden) return;
     const duration = state.end - state.start;
-    const position = editing.seek ? Number(seek.value) / 1000 :
+    const position = editing.seek ? Number(seek.value) :
       state.position + (performance.now() - observed) / 1000 * state.rate;
     const elapsed = Math.max(0, Math.min(duration, position - state.start));
-    byId('progress').value = elapsed;
-    if (!editing.seek && !seek.hidden && !pending.playback) seek.value = Math.round((elapsed + state.start) * 1000);
-    byId('elapsed').textContent = secondsLabel(elapsed);
-    byId('duration').textContent = secondsLabel(duration);
-    seek.setAttribute('aria-valuetext', secondsLabel(elapsed));
+    if (seek.hidden) {
+      progress.value = elapsed;
+    } else {
+      if (!editing.seek && !pending.playback) seek.value = Math.round(elapsed + state.start);
+      seek.setAttribute('aria-valuetext', secondsLabel(Number(seek.value) - state.start));
+    }
+    elapsedTime.textContent = secondsLabel(elapsed);
+  }
+
+  function updatePositionTimer() {
+    clearInterval(positionTimer);
+    if (!document.hidden && !timeline.hidden && state.rate) {
+      positionTimer = setInterval(drawPosition, 1000);
+    }
   }
 
   function showTrack(data) {
@@ -202,27 +223,34 @@ PAGE = """<!doctype html>
     play.textContent = data.playing == null ? 'Play / Pause' : data.playing ? 'Pause' : 'Play';
 
     const path = data.artwork && data.track ? '/art/' + data.track : '';
-    if (artPath !== path) {
+    if (artPath !== path || (path && artworkRetryAt && performance.now() >= artworkRetryAt)) {
       artPath = path;
+      artworkRetryAt = 0;
       artwork.hidden = true;
+      artwork.removeAttribute('src');
       if (path) artwork.src = path;
-      else artwork.removeAttribute('src');
     }
 
     const hasTimeline = Number.isFinite(data.position) && data.end > data.start;
-    byId('timeline').hidden = !hasTimeline;
+    timeline.hidden = !hasTimeline;
     if (hasTimeline) {
-      seek.hidden = !(data.seekable && data.track);
+      const firstSecond = Math.ceil(data.seekStart / 1000);
+      const lastSecond = Math.floor(data.seekEnd / 1000);
+      seek.hidden = !(data.seekable && data.track && lastSecond > firstSecond);
       if (seek.hidden) editing.seek = false;
-      byId('progress').hidden = !seek.hidden;
-      seek.min = data.seekStart;
-      seek.max = data.seekEnd;
-      byId('progress').max = data.end - data.start;
+      if (!seek.hidden) {
+        seek.min = firstSecond;
+        seek.max = lastSecond;
+      }
+      progress.hidden = !seek.hidden;
+      progress.max = data.end - data.start;
+      durationTime.textContent = secondsLabel(data.end - data.start);
       drawPosition();
     }
+    updatePositionTimer();
   }
 
-  async function refreshTrack() {
+  async function refreshTrack(wasPlaying) {
     if (pending.playback) return;
     const id = ++trackRequest;
     try {
@@ -230,6 +258,12 @@ PAGE = """<!doctype html>
       if (id !== trackRequest) return;
       showTrack(data);
       showError('track', '');
+      // Some players acknowledge Play/Pause before publishing the new state.
+      if (typeof wasPlaying === 'boolean' && data.playing !== !wasPlaying) {
+        setTimeout(() => {
+          if (id === trackRequest && !document.hidden) void refreshTrack();
+        }, 500);
+      }
     } catch (error) {
       if (id !== trackRequest) return;
       showTrack({});
@@ -255,9 +289,11 @@ PAGE = """<!doctype html>
   }
 
   function refresh() { void refreshAudio(); void refreshTrack(); }
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+  document.addEventListener('visibilitychange', () => {
+    updatePositionTimer();
+    if (!document.hidden) refresh();
+  });
   setInterval(() => { if (!document.hidden) refresh(); }, 5000);
-  setInterval(() => { if (!document.hidden) drawPosition(); }, 250);
   refresh();
 </script></html>
 """.replace("@nonce@", NONCE).encode("utf-8")

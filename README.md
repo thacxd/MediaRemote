@@ -36,7 +36,7 @@ Existing `config.json` files use the same format. If you edit the file by hand, 
 
 ## Controls
 
-On Windows 10 version 1809 or later, the remote can show the track title, artist, album, artwork, and playback progress when the player shares those details with Windows. The progress bar lets you seek when the player supports it.
+Track title, artist, album, artwork, and playback progress come from the Windows system media session API, introduced in Windows 10 version 1809. Availability depends on the player. Artwork supports JPEG, PNG, GIF, and WebP up to 2 MiB. The progress bar lets you seek when the player supports it.
 
 | Control | What it does |
 | --- | --- |
@@ -44,6 +44,8 @@ On Windows 10 version 1809 or later, the remote can show the track title, artist
 | **Play / Pause** | Toggles playback. |
 | **Windows volume** | Sets the Windows master volume. The **−2 / +2** buttons adjust it by two percentage points. |
 | **Mute / Unmute** | Toggles the Windows master mute. |
+
+Playback buttons use the active Windows media session when it accepts the command. MediaRemote can also fall back to the Windows media keys.
 
 Right-click the MediaRemote tray icon and choose **Exit** to shut down the remote.
 
@@ -53,7 +55,7 @@ If `127.0.0.1` is in the allowlist, open `http://127.0.0.1:8765` on the PC to ch
 
 ## Build the Windows executable
 
-Run these commands on Windows x64 with Python installed:
+Run these commands on Windows x64. The release workflow builds and tests with Python 3.15.2.
 
 ```powershell
 python -m pip install -r requirements-build.txt
