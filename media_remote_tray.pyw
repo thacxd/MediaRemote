@@ -1,0 +1,375 @@
+import ctypes
+from ctypes import byref, c_float, c_int, c_void_p, POINTER, wintypes as w
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import ipaddress
+import secrets
+import socket
+from socketserver import TCPServer
+import struct
+import sys
+import threading
+from uuid import UUID
+
+PORT = 8765
+KEYS = {"/previous": 0xB1, "/play": 0xB3, "/next": 0xB0}
+STEPS = {"/down": -2, "/up": 2}
+NONCE = secrets.token_urlsafe(16)
+
+PAGE = """<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Media Remote</title>
+<style nonce="@nonce@">
+  :root { color-scheme:dark; background:#14171e; color:#f1f4ff; font:16px system-ui,sans-serif }
+  main { max-width:400px; margin:36px auto; padding:0 12px }
+  h1 { margin:0 0 20px; font-size:28px }
+  .row { display:grid; grid-template-columns:1fr 1.2fr 1fr; gap:8px; margin:12px 0 }
+  button {
+    min-height:60px; padding:6px; background:#272f42; color:inherit; font:inherit;
+    border:1px solid #58617a; border-radius:10px; touch-action:manipulation
+  }
+  button:active { background:#3c4863 }
+  .play { background:#adbeff; color:#111c39 }
+  output { align-self:center; text-align:center; font-size:24px; font-variant-numeric:tabular-nums }
+  #message { color:#c3cbe0 }
+</style>
+<main>
+  <h1>Media Remote</h1>
+  <div class="row">
+    <button data-command="previous">Previous</button>
+    <button class="play" data-command="play">Play / Pause</button>
+    <button data-command="next">Next</button>
+  </div>
+  <div class="row" aria-label="Volume">
+    <button data-command="down" aria-label="Decrease volume by 2 percentage points">&minus;2</button>
+    <output id="volume" aria-label="Current volume">&mdash;</output>
+    <button data-command="up" aria-label="Increase volume by 2 percentage points">+2</button>
+  </div>
+  <p id="message" role="status"></p>
+</main>
+<script nonce="@nonce@">
+  const volume = document.getElementById('volume');
+  const message = document.getElementById('message');
+  let pending = 0;
+  const queues = {playback: Promise.resolve(), volume: Promise.resolve()};
+
+  function send(command) {
+    pending++;
+    const queueName = command && command !== 'up' && command !== 'down' ? 'playback' : 'volume';
+    queues[queueName] = queues[queueName].then(async () => {
+      const abort = new AbortController();
+      const timeout = setTimeout(() => abort.abort(), 4000);
+      try {
+        const response = await fetch(command ? '/' + command : '/volume', {
+          method: command ? 'POST' : 'GET',
+          headers: { 'X-Media-Remote': '1' },
+          signal: abort.signal
+        });
+        const value = await response.text();
+        message.textContent = response.ok ? '' : value;
+        if (response.status === 200 && volume.textContent !== value + '%') volume.textContent = value + '%';
+      } catch {
+        message.textContent = 'Cannot reach the PC.';
+      } finally {
+        clearTimeout(timeout);
+        pending--;
+      }
+    });
+  }
+
+  for (const button of document.querySelectorAll('button[data-command]')) {
+    button.addEventListener('click', () => send(button.dataset.command));
+  }
+  setInterval(() => { if (!pending && !document.hidden) send(); }, 5000);
+  send();
+</script></html>
+""".replace("@nonce@", NONCE).encode("utf-8")
+
+
+def local_subnets():
+    subnets = {}
+    table = winapi(ctypes.windll.iphlpapi, "GetIpAddrTable", w.DWORD, c_void_p, POINTER(w.DWORD), w.BOOL)
+    size = w.DWORD(1024)
+    for _ in range(3):
+        data = ctypes.create_string_buffer(size.value)
+        error = table(data, byref(size), False)
+        if error != 122:  # Insufficient buffer.
+            break
+    if error:
+        raise ctypes.WinError(error)
+    count, = struct.unpack_from("=I", data)
+    for offset in range(4, 4 + count * 24, 24):  # MIB_IPADDRROW, address and mask in network order.
+        address, mask = map(ipaddress.IPv4Address, struct.unpack_from("=4s4x4s", data, offset))
+        network = ipaddress.IPv4Network((address, str(mask)), strict=False)
+        if address.is_loopback:
+            subnets[str(address)] = ipaddress.IPv4Network((address, 32))
+        elif network.prefixlen < 32 and network.is_private:
+            subnets[str(address)] = network
+    return subnets
+
+
+GUID = ctypes.c_uint32 * 4
+ENUMERATOR, ENUMERATOR_IID, VOLUME_IID = [
+    GUID.from_buffer_copy(UUID(value).bytes_le) for value in (
+        "BCDE0395-E52F-467C-8E3D-C4579291692E",
+        "A95664D2-9614-4F35-A746-DE8DB63617E6",
+        "5CDF2C82-841E-4546-9722-0CF74078229A",
+    )
+]
+
+
+def method(obj, slot, result, *args):
+    vtable = ctypes.cast(obj, POINTER(POINTER(c_void_p)))[0]
+    return ctypes.WINFUNCTYPE(result, c_void_p, *args)(vtable[slot])
+
+
+def check(result):
+    if result < 0:
+        raise OSError(f"Windows audio error 0x{result & 0xffffffff:08x}")
+
+
+def master_volume(step=0):
+    ole = ctypes.windll.ole32
+    initialize = winapi(ole, "CoInitializeEx", w.LONG, c_void_p, w.DWORD)
+    uninitialize = winapi(ole, "CoUninitialize", None)
+    create = winapi(ole, "CoCreateInstance", w.LONG,
+                    POINTER(GUID), c_void_p, w.DWORD, POINTER(GUID), POINTER(c_void_p))
+    enumerator, device, endpoint = c_void_p(), c_void_p(), c_void_p()
+    check(initialize(None, 0))
+    try:
+        check(create(byref(ENUMERATOR), None, 1, byref(ENUMERATOR_IID), byref(enumerator)))
+        default = method(enumerator, 4, w.LONG, c_int, c_int, POINTER(c_void_p))
+        check(default(enumerator, 0, 1, byref(device)))  # Default multimedia playback device.
+        activate = method(device, 3, w.LONG, POINTER(GUID), w.DWORD, c_void_p, POINTER(c_void_p))
+        check(activate(device, byref(VOLUME_IID), 23, None, byref(endpoint)))
+        scalar = c_float()
+        read = method(endpoint, 9, w.LONG, POINTER(c_float))
+        check(read(endpoint, byref(scalar)))
+        if step:
+            target = max(0, min(100, round(scalar.value * 100) + step))
+            write = method(endpoint, 7, w.LONG, c_float, c_void_p)
+            check(write(endpoint, target / 100, None))
+            check(read(endpoint, byref(scalar)))
+        return round(scalar.value * 100)
+    finally:
+        for obj in (endpoint, device, enumerator):
+            if obj:
+                method(obj, 2, w.ULONG)(obj)
+        uninitialize()
+
+
+def media_key(key):
+    press = winapi(ctypes.windll.user32, "keybd_event", None, w.BYTE, w.BYTE, w.DWORD, ctypes.c_size_t)
+    press(key, 0, 1, 0)  # Extended key down.
+    press(key, 0, 3, 0)  # Extended key up.
+
+
+class Server(ThreadingHTTPServer):
+    allow_reuse_address = False
+    volume_lock = threading.Lock()
+    media_key_lock = threading.Lock()
+
+    def server_bind(self):
+        if sys.platform == "win32":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        TCPServer.server_bind(self)  # Skip HTTPServer's DNS lookup.
+
+    def verify_request(self, request, client):
+        try:
+            subnet = local_subnets().get(request.getsockname()[0])
+        except OSError:
+            return False
+        return subnet is not None and ipaddress.IPv4Address(client[0]) in subnet
+
+
+class Handler(BaseHTTPRequestHandler):
+    timeout = 4
+
+    def log_message(self, *args):
+        pass
+
+    def reply(self, status, body="", page=False):
+        data = PAGE if page else body.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if status != 204:
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Content-Type", ("text/html" if page else "text/plain") + "; charset=utf-8")
+        if page:
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header(
+                "Content-Security-Policy",
+                f"default-src 'none'; style-src 'nonce-{NONCE}'; script-src 'nonce-{NONCE}'; "
+                "connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
+            )
+        self.end_headers()
+        if data:
+            self.wfile.write(data)
+
+    def handle_request(self, post):
+        address, port = self.connection.getsockname()
+        host = f"{address}:{port}"
+        if self.headers.get_all("Host") != [host]:
+            self.reply(403, "Use the PC's local IPv4 address.")
+            return
+        if post and (self.headers.get_all("Origin") != [f"http://{host}"]
+                     or self.headers.get_all("X-Media-Remote") != ["1"]):
+            self.reply(403, "Same-origin requests only.")
+            return
+        command = self.path
+        if not post and command == "/":
+            self.reply(200, page=True)
+            return
+        if post and command in KEYS:
+            with self.server.media_key_lock:
+                media_key(KEYS[command])
+            self.reply(204)
+        elif (post and command in STEPS) or (not post and command == "/volume"):
+            try:
+                with self.server.volume_lock:
+                    value = master_volume(STEPS[command] if post else 0)
+            except OSError:
+                self.reply(503, "Windows audio unavailable.")
+            else:
+                self.reply(200, str(value))
+        else:
+            self.reply(404, "Unknown command.")
+
+    def do_GET(self):
+        self.handle_request(False)
+
+    def do_POST(self):
+        if "Transfer-Encoding" in self.headers or self.headers.get_all("Content-Length", []) not in ([], ["0"]):
+            self.reply(400, "Expected an empty request.")
+            return
+        self.handle_request(True)
+
+
+def winapi(dll, name, result, *args):
+    function = getattr(dll, name)
+    function.restype, function.argtypes = result, args
+    return function
+
+
+def tray():
+    user = ctypes.windll.user32
+    proc_type = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
+
+    class WindowClass(ctypes.Structure):
+        _fields_ = [
+            ("style", w.UINT), ("procedure", proc_type), ("class_extra", c_int),
+            ("window_extra", c_int), ("instance", w.HINSTANCE), ("icon", w.HICON),
+            ("cursor", w.HANDLE), ("background", w.HBRUSH),
+            ("menu", w.LPCWSTR), ("name", w.LPCWSTR),
+        ]
+
+    class IconData(ctypes.Structure):
+        _fields_ = [
+            ("size", w.DWORD), ("window", w.HWND), ("id", w.UINT), ("flags", w.UINT),
+            ("callback", w.UINT), ("icon", w.HICON), ("tip", w.WCHAR * 128),
+            ("state", w.DWORD), ("state_mask", w.DWORD), ("info", w.WCHAR * 256),
+            ("version", w.UINT), ("title", w.WCHAR * 64), ("info_flags", w.DWORD),
+            ("guid", GUID), ("balloon_icon", w.HICON),
+        ]
+
+    notify = winapi(ctypes.windll.shell32, "Shell_NotifyIconW", w.BOOL, w.DWORD, POINTER(IconData))
+    module = winapi(ctypes.windll.kernel32, "GetModuleHandleW", w.HMODULE, w.LPCWSTR)
+    register = winapi(user, "RegisterClassW", w.ATOM, POINTER(WindowClass))
+    create = winapi(user, "CreateWindowExW", w.HWND, w.DWORD, w.LPCWSTR, w.LPCWSTR,
+                    w.DWORD, c_int, c_int, c_int, c_int, w.HWND, w.HMENU, w.HINSTANCE, c_void_p)
+    default = winapi(user, "DefWindowProcW", ctypes.c_ssize_t, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
+    destroy = winapi(user, "DestroyWindow", w.BOOL, w.HWND)
+    load_icon = winapi(user, "LoadIconW", w.HICON, w.HINSTANCE, c_void_p)
+    get_message = winapi(user, "GetMessageW", w.BOOL, POINTER(w.MSG), w.HWND, w.UINT, w.UINT)
+    dispatch = winapi(user, "DispatchMessageW", ctypes.c_ssize_t, POINTER(w.MSG))
+    post = winapi(user, "PostMessageW", w.BOOL, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
+    quit_loop = winapi(user, "PostQuitMessage", None, c_int)
+    register_message = winapi(user, "RegisterWindowMessageW", w.UINT, w.LPCWSTR)
+    cursor = winapi(user, "GetCursorPos", w.BOOL, POINTER(w.POINT))
+    foreground = winapi(user, "SetForegroundWindow", w.BOOL, w.HWND)
+    new_menu = winapi(user, "CreatePopupMenu", w.HMENU)
+    append = winapi(user, "AppendMenuW", w.BOOL, w.HMENU, w.UINT, ctypes.c_size_t, w.LPCWSTR)
+    popup = winapi(user, "TrackPopupMenu", w.UINT, w.HMENU, w.UINT, c_int, c_int, c_int, w.HWND, c_void_p)
+    destroy_menu = winapi(user, "DestroyMenu", w.BOOL, w.HMENU)
+
+    taskbar_created = register_message("TaskbarCreated")
+    icon = IconData()
+    icon.size, icon.id, icon.flags, icon.callback = ctypes.sizeof(icon), 1, 7, 0x8001
+    icon.icon, icon.tip = load_icon(None, 32512), "Media Remote"
+    menu = new_menu()
+    if not menu:
+        raise OSError("Could not create the tray menu.")
+    window = None
+
+    @proc_type
+    def on_message(hwnd, message, wp, lp):
+        if message == icon.callback and lp == 0x205:  # WM_RBUTTONUP
+            point = w.POINT()
+            if cursor(byref(point)):
+                foreground(hwnd)
+                choice = popup(menu, 0x182, point.x, point.y, 0, hwnd, None)
+                post(hwnd, 0, 0, 0)  # Let Windows dismiss the popup cleanly.
+                if choice == 1:
+                    quit_loop(0)
+            return 0
+        if taskbar_created and message == taskbar_created and icon.window:
+            notify(0, byref(icon))  # Restore the icon after Explorer restarts.
+            return 0
+        if message == 0x10:  # WM_CLOSE
+            quit_loop(0)
+            return 0
+        return default(hwnd, message, wp, lp)
+
+    try:
+        if not append(menu, 0, 1, "Exit"):
+            raise OSError("Could not add Exit to the tray menu.")
+        window_class = WindowClass()
+        window_class.procedure, window_class.instance = on_message, module(None)
+        window_class.name = "LocalMediaRemoteTray"
+        if not register(byref(window_class)):
+            raise OSError("Could not register the tray window.")
+        window = create(0, window_class.name, "Media Remote", 0, 0, 0, 0, 0,
+                        None, None, window_class.instance, None)
+        if not window:
+            raise OSError("Could not create the tray window.")
+        icon.window = window
+        if not notify(0, byref(icon)):  # NIM_ADD
+            raise OSError("Could not add the tray icon.")
+        message = w.MSG()
+        while True:
+            result = get_message(byref(message), None, 0, 0)
+            if result == 0:
+                break
+            if result == -1:
+                raise OSError("The tray message loop failed.")
+            dispatch(byref(message))
+    finally:
+        if window:
+            notify(2, byref(icon))  # NIM_DELETE
+            destroy(window)
+        destroy_menu(menu)
+
+
+def main():
+    if sys.platform != "win32":
+        sys.exit("Run this script on Windows.")
+    with Server(("", PORT), Handler) as server:
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            tray()
+        finally:
+            server.shutdown()
+            worker.join()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except OSError as error:
+        message_box = winapi(ctypes.windll.user32, "MessageBoxW", c_int,
+                             w.HWND, w.LPCWSTR, w.LPCWSTR, w.UINT)
+        message_box(None, str(error), "Media Remote", 0x10)
+        sys.exit(1)
