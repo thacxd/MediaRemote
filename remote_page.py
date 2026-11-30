@@ -469,6 +469,8 @@ PAGE = """<!doctype html>
       if (revision === volumeRevision) showError('audio', error.message);
     } finally {
       readingVolume = false;
+      // A failed command may need a fresh read after an older poll was discarded.
+      if (revision !== volumeRevision && errors.volume) void refreshVolume();
     }
   }
 
