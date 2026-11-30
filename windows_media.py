@@ -19,6 +19,7 @@ TRANSPORT_COMMANDS = {
     "/previous": ("is_previous_enabled", "try_skip_previous_async"),
 }
 
+
 @dataclass(frozen=True)
 class PausedSession:
     session: object
@@ -52,12 +53,12 @@ class SessionCatalog:
         if app:
             peers = {key for key, session in previous.items() if key != source and source_app(session) == app}
             with self.lock:
-                self.skips[source] = (app, peers, monotonic() + 6)
+                self.skips[source] = (app, peers, set(), monotonic() + 6)
 
     def is_changing(self, source):
         with self.lock:
             skip = self.skips.get(source)
-            return skip is not None and monotonic() < skip[2]
+            return skip is not None and monotonic() < skip[3]
 
     def identify(self, sessions):
         with self.lock:
@@ -67,14 +68,18 @@ class SessionCatalog:
                     self.ids[session] = token_hex(16)
                 self.ids.move_to_end(session)
                 current[self.ids[session]] = session
-            for source, (app, peers, deadline) in list(self.skips.items()):
+            for source, (app, peers, coexisting, deadline) in list(self.skips.items()):
                 if monotonic() >= deadline:
                     del self.skips[source]
-                elif source not in current and peers <= current.keys():
-                    # Keep existing sibling sessions out of the match, even if they are from the same browser.
-                    candidates = [key for key, session in current.items() if key not in peers and source_app(session) == app]
+                    continue
+                matches = {key for key, session in current.items() if source_app(session) == app}
+                if source in current:
+                    coexisting.update(matches - {source})
+                elif peers <= current.keys():
+                    # A sibling observed alongside the selected session belongs to another source.
+                    candidates = matches - peers - coexisting
                     if len(candidates) == 1:
-                        session = current.pop(candidates[0])
+                        session = current.pop(candidates.pop())
                         for old, key in self.ids.items():
                             if key == source:
                                 del self.ids[old]
@@ -88,6 +93,7 @@ class SessionCatalog:
 
 
 catalog = SessionCatalog()
+
 
 async def wait_for(operation):
     try:
@@ -141,8 +147,8 @@ async def describe_session(source, session):
     name = name.rstrip(".").removesuffix(".exe")
     app_name = {"chrome": "Chrome", "msedge": "Edge", "firefox": "Firefox"}.get(name.lower(), name)
     try:
-        info, _ = await track_details(session)
-        title = info["title"]
+        properties = await wait_for(session.try_get_media_properties_async())
+        title = properties.title
     except (OSError, AttributeError):
         title = ""
     return {"id": source, "app": app_name or "Media session", "title": title}

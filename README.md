@@ -4,14 +4,13 @@
 
 MediaRemote runs in the Windows system tray and serves a remote on your local network. The standalone Windows executable includes everything you need to run it.
 
-## What’s new in v1.1
+## What’s new in v1.2
 
-- Edit allowed phone IP addresses from the Windows tray and apply changes without restarting.
-- Scan a QR code to open the remote in your phone’s browser.
-- See album art, playback status, and progress when the Windows player provides them. Drag the progress bar to seek in supported players.
-- Adjust Windows volume with a slider or mute it from the remote.
+- Choose a media session from the phone remote, or choose **Automatic** to follow the current Windows player.
+- Use the redesigned mobile player with large artwork, a responsive scrubber, and a compact volume row.
+- Keep the selected source through **Next** or **Previous** when Windows reports a clear replacement session.
 
-To upgrade from v1.0, exit MediaRemote from the tray, replace `MediaRemote.exe` with the [latest Windows x64 download](https://github.com/thacxd/MediaRemote/releases/latest/download/MediaRemote.exe), and start it again. Keep `config.json` beside the executable to preserve your allowed IPs.
+To upgrade, exit MediaRemote from the tray, replace `MediaRemote.exe` with the [latest Windows x64 download](https://github.com/thacxd/MediaRemote/releases/latest/download/MediaRemote.exe), and start it again. Keep `config.json` beside the executable to preserve your allowed IPs.
 
 ## Quick start
 
@@ -40,12 +39,12 @@ Track title, artist, album, artwork, and playback progress come from the Windows
 
 | Control | What it does |
 | --- | --- |
-| **Previous / Next** | Skips tracks in the active media player. |
+| **Previous / Next** | Skips tracks in the chosen media player when supported. |
 | **Play / Pause** | Toggles playback. |
 | **Windows volume** | Sets the Windows master volume. The **−2 / +2** buttons adjust it by two percentage points. |
 | **Mute / Unmute** | Toggles the Windows master mute. |
 
-Playback buttons use the active Windows media session when it accepts the command. MediaRemote can also fall back to the Windows media keys.
+In **Automatic**, MediaRemote can use the Windows media keys if the current session cannot handle a playback command. With a source selected, commands stay with that source.
 
 Use **Media source** to choose a session Windows exposes, or choose **Automatic** to follow the current Windows player. The selected session provides Now Playing, artwork, and playback controls. The volume controls adjust the Windows master output.
 

@@ -115,6 +115,7 @@ PAGE = """<!doctype html>
   const play = byId('play');
   const playGlyph = byId('play-glyph');
   const sourcePicker = byId('source');
+  const transportButtons = document.querySelectorAll('.transport button');
   const seek = byId('seek');
   const volume = byId('volume');
   const mute = byId('mute');
@@ -147,12 +148,13 @@ PAGE = """<!doctype html>
   let renderedSources = '';
   let readingSources = false;
   let sourceChanging = false;
+  let selectingSource = false;
 
   function showSources() {
     const value = !selectedSource && resumePending ? 'paused' : selectedSource;
     const signature = JSON.stringify([sources, value, sourceChanging]);
     if (signature === renderedSources) {
-      sourcePicker.value = value;
+      if (sourcePicker.value !== value) sourcePicker.value = value;
       return;
     }
     renderedSources = signature;
@@ -271,6 +273,11 @@ PAGE = """<!doctype html>
         }
         showError(key, error.message);
       } finally {
+        if (path === '/select-source') {
+          selectingSource = false;
+          for (const button of transportButtons) button.disabled = false;
+          seek.disabled = false;
+        }
         pending[key]--;
         if (!pending[key]) {
           if (key === 'playback') {
@@ -291,7 +298,16 @@ PAGE = """<!doctype html>
     });
   }
 
-  sourcePicker.addEventListener('change', () => queue('playback', '/select-source', { nextSource: sourcePicker.value }));
+  sourcePicker.addEventListener('change', () => {
+    if (selectingSource) return;
+    selectingSource = true;
+    for (const button of transportButtons) button.disabled = true;
+    seek.disabled = true;
+    editing.seek = false;
+    seekPreview = undefined;
+    queue('playback', '/select-source', { nextSource: sourcePicker.value });
+  });
+  sourcePicker.addEventListener('pointerdown', () => { void refreshSources(); });
   sourcePicker.addEventListener('focus', () => { void refreshSources(); });
 
   volume.addEventListener('input', () => {
@@ -343,7 +359,7 @@ PAGE = """<!doctype html>
     if (timeline.hidden) return;
     const duration = state.end - state.start;
     const now = performance.now();
-    const position = editing.seek ? Number(seek.value) : seekPreview ?
+    const position = editing.seek && seekTrack === state.track ? Number(seek.value) : seekPreview ?
       seekPreview.position + (now - seekPreview.startedAt) / 1000 * state.rate :
       state.position + (now - observed) / 1000 * state.rate;
     const elapsed = Math.max(0, Math.min(duration, position - state.start));
@@ -364,7 +380,7 @@ PAGE = """<!doctype html>
   }
 
   function showTrack(data) {
-    if (state.track !== data.track) editing.seek = false;
+    if (editing.seek && state.track !== data.track) seekTrack = undefined;
     const now = performance.now();
     if (seekPreview) {
       const predicted = seekPreview.position + (now - seekPreview.startedAt) / 1000 * data.rate;
@@ -419,10 +435,12 @@ PAGE = """<!doctype html>
     try {
       const data = await request('/now-playing');
       if (id !== trackRequest) return;
+      const wasChanging = sourceChanging;
       sourceChanging = data.changingTrack === true ||
         (changeUntil > performance.now() && (!data.track || data.track === previousTrack));
       showSources();
       if (!data.changingTrack) showTrack(data);
+      if (wasChanging && !sourceChanging) void refreshSources();
       showError('track', '');
       // Some players acknowledge Play/Pause before publishing the new state.
       if (sourceChanging || seekPreview?.confirmUntil ||
@@ -471,12 +489,17 @@ PAGE = """<!doctype html>
     }
   }
 
-  function refresh() { void refreshAudio(); void refreshTrack(); void refreshSources(); }
+  function refresh() { void refreshAudio(); void refreshTrack(); }
   document.addEventListener('visibilitychange', () => {
     updatePositionTimer();
-    if (!document.hidden) refresh();
+    if (!document.hidden) {
+      refresh();
+      void refreshSources();
+    }
   });
   setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+  setInterval(() => { if (!document.hidden) void refreshSources(); }, 15000);
   refresh();
+  void refreshSources();
 </script></html>
 """.replace("@nonce@", NONCE).encode("utf-8")
