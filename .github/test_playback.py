@@ -39,6 +39,37 @@ class PlaybackTest(unittest.TestCase):
 
 
 class MediaSessionTest(unittest.IsolatedAsyncioTestCase):
+    async def test_resume_uses_the_paused_session_after_windows_switches(self):
+        controls = SimpleNamespace(is_pause_enabled=True, is_play_enabled=True)
+        music = SimpleNamespace(
+            get_playback_info=lambda: SimpleNamespace(
+                controls=controls, playback_status=SimpleNamespace(name="PLAYING"),
+            ),
+            try_pause_async=AsyncMock(return_value=True),
+            try_play_async=AsyncMock(return_value=True),
+        )
+        video = SimpleNamespace(try_play_async=AsyncMock(return_value=True))
+        remember = Mock()
+        with (
+            patch.object(windows_media, "current_session", return_value=music) as active,
+            patch.object(windows_media, "track_details", return_value=({"track": "music"}, None)) as details,
+        ):
+            self.assertTrue(await windows_media.toggle_for_browser(None, remember))
+            paused = remember.call_args.args[0]
+            self.assertIs(paused.session, music)
+            active.return_value = video
+            details.return_value = ({"track": "video"}, None)
+            with self.assertRaisesRegex(windows_media.PlaybackUnavailable, "has changed"):
+                await windows_media.toggle_for_browser(paused, remember)
+            music.try_play_async.assert_not_awaited()
+            details.return_value = ({"track": "music"}, None)
+            self.assertTrue(await windows_media.toggle_for_browser(paused, remember))
+            active.assert_awaited_once()
+        music.try_pause_async.assert_awaited_once()
+        music.try_play_async.assert_awaited_once()
+        video.try_play_async.assert_not_awaited()
+        remember.assert_called_with(None)
+
     async def test_transport_uses_supported_commands(self):
         controls = SimpleNamespace(
             is_play_pause_toggle_enabled=True, is_pause_enabled=True,
