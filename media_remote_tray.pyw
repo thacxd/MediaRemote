@@ -55,18 +55,25 @@ PAGE = """<!doctype html>
   const message = document.getElementById('message');
   let pending = 0;
   const queues = {playback: Promise.resolve(), volume: Promise.resolve()};
+  const errors = {playback: '', volume: '', poll: ''};
+
+  function setRequestError(source, error) {
+    errors[source] = error;
+    message.textContent = errors.volume || errors.playback || errors.poll;
+  }
 
   function send(command) {
     const deadline = performance.now() + 4000;
     pending++;
     const queueName = command && command !== 'up' && command !== 'down' ? 'playback' : 'volume';
+    const source = command ? queueName : 'poll';
     queues[queueName] = queues[queueName].then(async () => {
       const abort = new AbortController();
       let timeout;
       try {
         const remaining = deadline - performance.now();
         if (remaining <= 0) {
-          message.textContent = 'Request timed out.';
+          setRequestError(source, 'Request timed out.');
           return;
         }
         timeout = setTimeout(() => abort.abort(), remaining);
@@ -76,10 +83,13 @@ PAGE = """<!doctype html>
           signal: abort.signal
         });
         const value = await response.text();
-        message.textContent = response.ok ? '' : value;
-        if (response.status === 200 && volume.textContent !== value + '%') volume.textContent = value + '%';
+        if (response.status === 200) {
+          errors.poll = '';
+          if (volume.textContent !== value + '%') volume.textContent = value + '%';
+        }
+        setRequestError(source, response.ok ? '' : value);
       } catch {
-        message.textContent = abort.signal.aborted ? 'Request timed out.' : 'Cannot reach the PC.';
+        setRequestError(source, abort.signal.aborted ? 'Request timed out.' : 'Cannot reach the PC.');
       } finally {
         clearTimeout(timeout);
         pending--;
@@ -98,7 +108,7 @@ PAGE = """<!doctype html>
 
 def load_allowed_ips(path):
     try:
-        config = json.loads(path.read_text(encoding="utf-8"))
+        config = json.loads(path.read_bytes())
     except FileNotFoundError:
         return frozenset()
     except (OSError, ValueError) as error:
@@ -155,7 +165,7 @@ def check(result):
         raise OSError(f"Windows audio error 0x{result & 0xffffffff:08x}")
 
 
-def master_volume(step=0):
+def master_volume(step):
     ole = ctypes.windll.ole32
     initialize = winapi(ole, "CoInitializeEx", w.LONG, c_void_p, w.DWORD)
     uninitialize = winapi(ole, "CoUninitialize", None)
