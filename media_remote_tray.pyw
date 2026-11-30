@@ -1,3 +1,4 @@
+from collections import deque
 import ctypes
 from ctypes import byref, c_float, c_int, c_void_p, POINTER, wintypes as w
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -409,6 +410,7 @@ def tray(server, config_path):
     window = None
     root = None
     settings = None
+    tray_actions = deque()
 
     def update_addresses(select_first=False):
         try:
@@ -450,6 +452,19 @@ def tray(server, config_path):
             settings = SettingsWindow(root, server.allowed_ips, save)
             update_addresses()
 
+    def restore_tray():
+        icon.tip = update_addresses()
+        notify(0, byref(icon))  # Restore the icon after Explorer restarts.
+
+    def run_tray_actions():
+        # Win32 messages can arrive while Tcl dispatches events. Run Tk calls
+        # from a Tk callback, after the native window procedure has returned.
+        try:
+            while tray_actions:
+                tray_actions.popleft()()
+        finally:
+            root.after(50, run_tray_actions)
+
     @proc_type
     def on_message(hwnd, message, wp, lp):
         if message == icon.callback and lp == 0x205:  # WM_RBUTTONUP
@@ -459,16 +474,15 @@ def tray(server, config_path):
                 choice = popup(menu, 0x182, point.x, point.y, 0, hwnd, None)
                 post(hwnd, 0, 0, 0)  # Let Windows dismiss the popup cleanly.
                 if choice == 1:
-                    root.quit()
+                    tray_actions.append(root.quit)
                 elif choice == 2:
-                    root.after_idle(show_settings)
+                    tray_actions.append(show_settings)
             return 0
         if taskbar_created and message == taskbar_created and icon.window:
-            icon.tip = update_addresses()
-            notify(0, byref(icon))  # Restore the icon after Explorer restarts.
+            tray_actions.append(restore_tray)
             return 0
         if message == 0x10:  # WM_CLOSE
-            root.quit()
+            tray_actions.append(root.quit)
             return 0
         return default(hwnd, message, wp, lp)
 
@@ -493,6 +507,7 @@ def tray(server, config_path):
         icon.tip = update_addresses()
         if not notify(0, byref(icon)):  # NIM_ADD
             raise OSError("Could not add the tray icon.")
+        root.after(50, run_tray_actions)
         root.after(5000, tick)
         root.mainloop()
     finally:
