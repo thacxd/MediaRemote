@@ -2,6 +2,8 @@ import ctypes
 from ctypes import byref, c_float, c_int, c_void_p, POINTER, wintypes as w
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
+import json
+from pathlib import Path
 import secrets
 import socket
 from socketserver import TCPServer
@@ -94,6 +96,23 @@ PAGE = """<!doctype html>
 """.replace("@nonce@", NONCE).encode("utf-8")
 
 
+def load_allowed_ips(path):
+    try:
+        config = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as error:
+        raise OSError(f"Could not read {path.name}: {error}") from error
+
+    addresses = config.get("allowed_ips") if isinstance(config, dict) else None
+    if not isinstance(addresses, list) or not all(isinstance(address, str) for address in addresses):
+        raise OSError(f"{path.name}: allowed_ips must be a list of IPv4 address strings.")
+    try:
+        return frozenset(ipaddress.IPv4Address(address) for address in addresses)
+    except ValueError as error:
+        raise OSError(f"{path.name}: {error}") from error
+
+
 def local_subnets():
     subnets = {}
     table = winapi(ctypes.windll.iphlpapi, "GetIpAddrTable", w.DWORD, c_void_p, POINTER(w.DWORD), w.BOOL)
@@ -174,6 +193,7 @@ def media_key(key):
 
 class Server(ThreadingHTTPServer):
     allow_reuse_address = False
+    allowed_ips = None
     volume_lock = threading.Lock()
     media_key_lock = threading.Lock()
 
@@ -183,11 +203,14 @@ class Server(ThreadingHTTPServer):
         TCPServer.server_bind(self)  # Skip HTTPServer's DNS lookup.
 
     def verify_request(self, request, client):
+        address = ipaddress.IPv4Address(client[0])
+        if self.allowed_ips is not None and address not in self.allowed_ips:
+            return False
         try:
             subnet = local_subnets().get(request.getsockname()[0])
         except OSError:
             return False
-        return subnet is not None and ipaddress.IPv4Address(client[0]) in subnet
+        return subnet is not None and address in subnet
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -363,7 +386,9 @@ def tray():
 def main():
     if sys.platform != "win32":
         sys.exit("Run this script on Windows.")
+    allowed_ips = load_allowed_ips(Path(__file__).with_name("config.json"))
     with Server(("", PORT), Handler) as server:
+        server.allowed_ips = allowed_ips
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:

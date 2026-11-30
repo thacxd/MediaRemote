@@ -10,6 +10,20 @@ MediaRemote runs in the Windows system tray and serves a small remote on your lo
 2. Run `ipconfig` on the PC and find the **IPv4 Address** for your active Wi-Fi or Ethernet adapter.
 3. On a phone connected to the same local network, open `http://<PC-IPv4-address>:8765`. For example, if your PC’s address is `192.168.1.23`, open `http://192.168.1.23:8765`.
 
+## Optional IP whitelist
+
+Create `config.json` in the same folder as `media_remote_tray.pyw`:
+
+```json
+{
+  "allowed_ips": ["192.168.1.42", "127.0.0.1"]
+}
+```
+
+Replace `192.168.1.42` with your phone's Wi-Fi IPv4 address. Keep `127.0.0.1` in the list if you also want to open the remote on the PC. Save the file and restart MediaRemote.
+
+The list applies to the page and every control. Devices must also pass the existing local-subnet check. An empty list blocks every device. Without `config.json`, the whitelist is off.
+
 ## Controls
 
 | Control | What it does |
