@@ -28,9 +28,12 @@ PAGE = """<!doctype html>
   h1 { margin:0; font-size:17px; font-weight:700; letter-spacing:-.025em }
   [hidden] { display:none !important }
   .top { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:12px }
-  .source { display:grid; gap:4px; min-width:0; width:56%; color:var(--muted); font-size:12px }
+  .source {
+    display:grid; grid-template-columns:minmax(0, 1fr); gap:4px; min-width:0; width:56%;
+    color:var(--muted); font-size:12px; overflow:hidden;
+  }
   select {
-    width:100%; min-height:44px; padding:0 8px; border:1px solid var(--line);
+    width:100%; min-width:0; min-height:44px; padding:0 8px; border:1px solid var(--line);
     border-radius:12px; background:var(--surface); color:inherit; font:inherit; font-size:16px; text-overflow:ellipsis;
   }
   .cover {
@@ -52,6 +55,7 @@ PAGE = """<!doctype html>
   button:active { filter:brightness(1.25) }
   button:disabled, input:disabled { opacity:.55 }
   :focus-visible { outline:2px solid var(--accent); outline-offset:3px }
+  select:focus-visible { outline-offset:-2px }
   .transport { display:flex; justify-content:center; align-items:center; gap:24px; margin:8px 0 12px }
   .transport button { display:grid; place-items:center; width:50px; height:50px; padding:0; background:transparent; border-color:transparent }
   .transport .play { width:58px; height:58px; border:0; background:#faeef3; color:#271923 }
