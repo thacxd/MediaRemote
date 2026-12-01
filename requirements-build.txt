@@ -1,4 +1,0 @@
-pyinstaller==6.22.3
-segno==1.6.6
-winrt-runtime==4.2.1
-winrt-Windows.Media.Control==4!10.0.28000.2957

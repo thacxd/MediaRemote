@@ -1,10 +1,4 @@
-"""The browser remote served from the Windows PC."""
-
-import secrets
-
-
-NONCE = secrets.token_urlsafe(16)
-PAGE = """<!doctype html>
+<!doctype html>
 <html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#171419">
@@ -432,6 +426,12 @@ PAGE = """<!doctype html>
     try {
       const data = await request('/now-playing');
       if (id !== trackRequest) return;
+      if (data.resumePending === false && resumePending) {
+        setResumePending(false);
+        showError('playback', '');
+        void refreshTrack();
+        return;
+      }
       const wasChanging = sourceChanging;
       sourceChanging = data.changingTrack === true ||
         (changeUntil > performance.now() && (!data.track || data.track === previousTrack));
@@ -501,4 +501,3 @@ PAGE = """<!doctype html>
   refresh();
   void refreshSources();
 </script></html>
-""".replace("@nonce@", NONCE).encode("utf-8")

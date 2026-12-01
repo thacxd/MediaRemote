@@ -2,13 +2,12 @@
 
 **Control media on your Windows PC from your phone’s browser.**
 
-MediaRemote runs in the Windows system tray and serves a remote on your local network. The standalone Windows executable includes everything you need to run it.
+MediaRemote runs in the Windows system tray and serves a remote on your local network. The standalone Windows x64 executable uses native Windows media and audio APIs. It requires Windows 10 version 1809 or later.
 
-## What’s new in v1.2
+## What’s new in v1.2.2
 
-- Choose a media session from the phone remote, or choose **Automatic** to follow the current Windows player.
-- Use the redesigned mobile player with large artwork, a responsive scrubber, and a compact volume row.
-- Keep the selected source through **Next** or **Previous** when Windows reports a clear replacement session.
+- The portable executable is built in Rust and uses less memory.
+- In **Automatic** mode, Play after Pause uses the saved player, even if Windows leaves it out of the media session list. If Windows replaces the session, MediaRemote can resume an unambiguous match for the same track in the same app.
 
 To upgrade, exit MediaRemote from the tray, replace `MediaRemote.exe` with the [latest Windows x64 download](https://github.com/thacxd/MediaRemote/releases/latest/download/MediaRemote.exe), and start it again. Keep `config.json` beside the executable to preserve your allowed IPs.
 
@@ -47,7 +46,7 @@ In **Automatic**, MediaRemote can use the Windows media keys if the current sess
 
 Use **Media source** to choose a session Windows exposes, or choose **Automatic** to follow the current Windows player. The selected session provides Now Playing, artwork, and playback controls. The volume controls adjust the Windows master output.
 
-When you pause from the browser remote, **Resume** targets the session you paused. If it closes or its media changes, choose another source or **Automatic** to continue.
+When you pause from the browser remote, **Resume** targets the session you paused. In **Automatic**, if Windows replaces that session, MediaRemote can resume an unambiguous match for the same track in the same app. If the track has changed or MediaRemote cannot identify the paused player, choose a source to continue.
 
 Right-click the MediaRemote tray icon and choose **Exit** to shut down the remote.
 
@@ -57,11 +56,21 @@ If `127.0.0.1` is in the allowlist, open `http://127.0.0.1:8765` on the PC to ch
 
 ## Build the Windows executable
 
-Run these commands on Windows x64. The release workflow builds and tests with Python 3.15.2.
+On Windows x64, install stable Rust and the **Desktop development with C++** workload from Visual Studio Build Tools. With the default x64 MSVC Rust toolchain, run:
 
 ```powershell
-python -m pip install -r requirements-build.txt
-python build_exe.py
+cargo build --release --locked --target x86_64-pc-windows-msvc
 ```
 
-The build writes `dist/MediaRemote.exe`. The executable includes Python and runs without an installer.
+The portable executable is `target/x86_64-pc-windows-msvc/release/MediaRemote.exe`. The app uses Rust for the server, media integration, and native tray and Settings window. The embedded browser remote uses HTML, CSS, and JavaScript.
+
+## Verify the build
+
+```powershell
+cargo fmt --check
+cargo clippy --locked --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+cargo test --locked --target x86_64-pc-windows-msvc
+./.github/smoke.ps1 -Executable ./target/x86_64-pc-windows-msvc/release/MediaRemote.exe
+```
+
+The smoke check starts its own copy of the app on port `8765` and drives its Windows Settings window. Exit any running instance before starting the check.
