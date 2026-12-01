@@ -2,15 +2,13 @@ name: Build and release Windows executable
 
 on:
   pull_request:
-    paths:
-      - '**.py'
-      - '**.pyw'
-      - requirements-build.txt
-      - .github/workflows/release.yml
+  push:
+    branches: [main]
+    paths: [Cargo.toml]
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (for example, v1.0.1)'
+        description: Release tag matching the version in Cargo.toml
         required: true
 
 permissions:
@@ -19,68 +17,44 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.15.2'
-          architecture: x64
-      - name: Build MediaRemote.exe
+      - name: Read package version
+        id: version
         run: |
-          python -m pip install -r requirements-build.txt
+          $match = Select-String -Path Cargo.toml -Pattern '^version = "(\d+\.\d+\.\d+)"$'
+          if (!$match) { throw 'Expected a semantic version in Cargo.toml.' }
+          "tag=v$($match.Matches[0].Groups[1].Value)" >> $env:GITHUB_OUTPUT
+      - name: Set up Rust
+        run: |
+          rustup default stable-x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python build_exe.py
-      - name: Check Settings layout and playback routing
-        run: python -m unittest discover -s .github
-      - name: Check the executable and tray settings
-        shell: pwsh
+          rustup component add clippy rustfmt
+      - name: Check formatting and lints
         run: |
-          Set-Content -Path dist/config.json -Value '{"allowed_ips":["127.0.0.1"]}'
-          $app = Start-Process dist/MediaRemote.exe -PassThru
-          try {
-            $online = $false
-            for ($i = 0; $i -lt 20; $i++) {
-              if ($app.HasExited) { throw "MediaRemote.exe exited with code $($app.ExitCode)." }
-              try {
-                $page = Invoke-WebRequest 'http://127.0.0.1:8765/' -TimeoutSec 2
-                $online = $page.StatusCode -eq 200
-              } catch {
-                Start-Sleep -Seconds 1
-              }
-              if ($online) { break }
-            }
-            if (!$online -or $page.Content -notmatch 'id="artwork"') {
-              throw 'The packaged remote page did not load.'
-            }
-            $media = Invoke-WebRequest 'http://127.0.0.1:8765/now-playing' -SkipHttpErrorCheck -TimeoutSec 5
-            if ($media.StatusCode -notin 200, 503) {
-              throw "Unexpected media endpoint response: $($media.StatusCode)."
-            }
-            $sessions = Invoke-WebRequest 'http://127.0.0.1:8765/sessions' -SkipHttpErrorCheck -TimeoutSec 5
-            if ($sessions.StatusCode -notin 200, 503 -or
-                ($media.StatusCode -eq 200 -and $sessions.StatusCode -ne 200) -or
-                ($sessions.StatusCode -eq 200 -and $sessions.Content -notmatch '^\[')) {
-              throw "Unexpected media sessions response: $($sessions.StatusCode)."
-            }
-            python .github/check_tray_settings.py
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $page = Invoke-WebRequest 'http://127.0.0.1:8765/' -TimeoutSec 2
-            if ($page.StatusCode -ne 200) { throw 'The remote stopped after closing Settings.' }
-          } finally {
-            if (!$app.HasExited) { taskkill /F /T /PID $app.Id | Out-Null }
-            Remove-Item dist/config.json
-          }
+          cargo fmt --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo clippy --locked --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+      - name: Build and test
+        run: |
+          cargo test --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --locked --target x86_64-pc-windows-msvc
+      - name: Smoke-test the packaged application
+        run: ./.github/smoke.ps1 -Executable ./target/x86_64-pc-windows-msvc/release/MediaRemote.exe
       - uses: actions/upload-artifact@v4
         with:
           name: MediaRemote-windows-x64
-          path: dist/MediaRemote.exe
+          path: target/x86_64-pc-windows-msvc/release/MediaRemote.exe
           if-no-files-found: error
 
   publish:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -92,10 +66,15 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_TAG: ${{ inputs.tag || needs.build.outputs.tag }}
+          PACKAGE_TAG: ${{ needs.build.outputs.tag }}
         run: |
-          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo 'Use a release tag such as v1.0.1.'
+          if [[ "$RELEASE_TAG" != "$PACKAGE_TAG" || ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo 'The release tag must match the package version.'
             exit 1
           fi
-          gh release create "$RELEASE_TAG" MediaRemote.exe --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "MediaRemote $RELEASE_TAG" --notes 'Portable Windows x64 build. Start MediaRemote and open Settings from the tray icon.'
+          if [[ "$GITHUB_EVENT_NAME" == push ]] && gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "$RELEASE_TAG is already published."
+            exit 0
+          fi
+          gh release create "$RELEASE_TAG" MediaRemote.exe --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "MediaRemote $RELEASE_TAG" --generate-notes
