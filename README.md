@@ -4,33 +4,19 @@
 
 MediaRemote runs in the Windows system tray and serves a remote on your local network. The standalone Windows x64 executable uses native Windows media and audio APIs. It requires Windows 10 version 1809 or later.
 
-## What’s new in v1.2.2
-
-- The portable executable is built in Rust and uses less memory.
-- In **Automatic** mode, Play after Pause uses the saved player, even if Windows leaves it out of the media session list. If Windows replaces the session, MediaRemote can resume an unambiguous match for the same track in the same app.
-
-To upgrade, exit MediaRemote from the tray, replace `MediaRemote.exe` with the [latest Windows x64 download](https://github.com/thacxd/MediaRemote/releases/latest/download/MediaRemote.exe), and start it again. Keep `config.json` beside the executable to preserve your allowed IPs.
+**Use MediaRemote on a trusted network.** Anyone who can reach the PC on TCP port `8765` can see what’s playing, control playback, and change the Windows volume. Keep the port closed to the internet.
 
 ## Quick start
 
 1. On your Windows PC, [download `MediaRemote.exe` (x64)](https://github.com/thacxd/MediaRemote/releases/latest/download/MediaRemote.exe) and double-click it.
-2. Right-click the blue play icon in the Windows system tray and choose **Settings…**.
-3. On your iPhone, find its current IP address in **Settings → Wi-Fi → ⓘ** next to your connected network. On the PC, enter that IPv4 address under **Allowed devices** and click **Apply**.
-4. With your phone on the same local network, scan the QR code in the Settings window or open the displayed URL in your phone’s browser.
+2. Hover over the blue play icon in the Windows system tray. The tooltip shows the PC’s address, for example `http://192.168.1.21:8765`.
+3. Connect your phone to the same network and open that URL in its browser.
 
-The QR code contains the PC’s local URL. Each phone needs an entry in the allowlist before it can connect. If the PC’s address changes, scan the updated QR code. If your phone’s address changes, update its entry under **Allowed devices**.
+If the PC’s address changes, hover over the icon again to see the new URL. To stop the remote, right-click the icon and choose **Exit**.
 
-## Allowed devices
+## Upgrading to v1.3.0
 
-Settings saves the allowlist in `config.json` next to `MediaRemote.exe` and applies changes immediately. Devices must also be on the same subnet. An empty list blocks every device. Add `127.0.0.1` if you also want to open the remote in a browser on the PC.
-
-Existing `config.json` files use the same format. If you edit the file by hand, restart MediaRemote to load your changes.
-
-```json
-{
-  "allowed_ips": ["192.168.1.42", "127.0.0.1"]
-}
-```
+Exit MediaRemote, replace `MediaRemote.exe`, and start it again. The app no longer checks device IPs or subnets. It ignores any old `config.json` file, which you can delete. The tray tooltip replaces the Settings window and QR code.
 
 ## Controls
 
@@ -48,21 +34,19 @@ Use **Media source** to choose a session Windows exposes, or choose **Automatic*
 
 When you pause from the browser remote, **Resume** targets the session you paused. In **Automatic**, if Windows replaces that session, MediaRemote can resume an unambiguous match for the same track in the same app. If the track has changed or MediaRemote cannot identify the paused player, choose a source to continue.
 
-Right-click the MediaRemote tray icon and choose **Exit** to shut down the remote.
-
 ## Troubleshooting
 
-If `127.0.0.1` is in the allowlist, open `http://127.0.0.1:8765` on the PC to check that the remote is running. If your phone can’t connect, check that its current Wi-Fi IPv4 address is in **Allowed devices**, both devices are on the same subnet, and Windows Firewall allows `MediaRemote.exe` on your private network. If your PC has multiple network adapters, choose the URL in **Settings…** for the network that your phone uses.
+Open `http://127.0.0.1:8765` on the PC to check that the remote is running. If your phone can’t connect, check that Windows Firewall allows `MediaRemote.exe` on your private network. If you use a VPN or have multiple network adapters, run `ipconfig` on the PC and try the IPv4 address of the Wi-Fi or Ethernet adapter that shares your phone’s network, keeping `:8765` at the end.
 
 ## Build the Windows executable
 
-On Windows x64, install stable Rust and the **Desktop development with C++** workload from Visual Studio Build Tools. With the default x64 MSVC Rust toolchain, run:
+On Windows x64, install stable Rust and the **Desktop development with C++** workload from Visual Studio Build Tools. Run this command with the default x64 MSVC Rust toolchain.
 
 ```powershell
 cargo build --release --locked --target x86_64-pc-windows-msvc
 ```
 
-The portable executable is `target/x86_64-pc-windows-msvc/release/MediaRemote.exe`. The app uses Rust for the server, media integration, and native tray and Settings window. The embedded browser remote uses HTML, CSS, and JavaScript.
+The portable executable is `target/x86_64-pc-windows-msvc/release/MediaRemote.exe`. The app uses Rust for the server, media integration, and system tray icon. The embedded browser remote uses HTML, CSS, and JavaScript.
 
 ## Verify the build
 
@@ -73,4 +57,4 @@ cargo test --locked --target x86_64-pc-windows-msvc
 ./.github/smoke.ps1 -Executable ./target/x86_64-pc-windows-msvc/release/MediaRemote.exe
 ```
 
-The smoke check starts its own copy of the app on port `8765` and drives its Windows Settings window. Exit any running instance before starting the check.
+Exit any running instance before the smoke check. It starts the packaged app on port `8765` without a config file, tests the remote and tray behavior, and checks that Exit shuts down the app.

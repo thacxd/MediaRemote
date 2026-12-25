@@ -11,9 +11,9 @@ function Assert($Condition, [string]$Message) {
     if (!$Condition) { throw $Message }
 }
 
-function Request([string]$Path, [string]$Method = 'GET', [hashtable]$Headers = @{}) {
+function Request([string]$Path, [string]$Method = 'GET', [hashtable]$Headers = @{}, [string]$Address = '127.0.0.1') {
     $request = [System.Net.Http.HttpRequestMessage]::new(
-        [System.Net.Http.HttpMethod]::new($Method), "http://127.0.0.1:8765$Path"
+        [System.Net.Http.HttpMethod]::new($Method), "http://${Address}:8765$Path"
     )
     try {
         foreach ($key in $Headers.Keys) {
@@ -33,7 +33,6 @@ function Request([string]$Path, [string]$Method = 'GET', [hashtable]$Headers = @
 try {
     $staged = Join-Path $dir 'MediaRemote.exe'
     Copy-Item -LiteralPath $executablePath -Destination $staged
-    '{"allowed_ips":["127.0.0.1"]}' | Set-Content -LiteralPath (Join-Path $dir 'config.json') -Encoding utf8
     $handler = [System.Net.Http.HttpClientHandler]::new()
     $handler.UseProxy = $false
     $client = [System.Net.Http.HttpClient]::new($handler)
@@ -59,6 +58,16 @@ try {
     }
     Assert ((Request '/select-source' 'POST' $headers).Status -eq 204) 'Source selection did not clear the client.'
     Assert ((Request '/volume/101' 'POST' $headers).Status -eq 400) 'Out-of-range volume was accepted.'
+    $lan = Get-NetIPAddress -AddressFamily IPv4 -AddressState Preferred |
+        Where-Object { $_.IPAddress -notlike '127.*' } |
+        Select-Object -First 1 -ExpandProperty IPAddress
+    if ($lan) {
+        $lanHeaders = $headers.Clone()
+        $lanHeaders['Origin'] = "http://${lan}:8765"
+        Assert ((Request '/' -Address $lan).Status -eq 200) 'The remote did not load at the LAN address.'
+        Assert ((Request '/select-source' 'POST' $lanHeaders $lan).Status -eq 204) 'The LAN command failed.'
+    }
+
     $resume = @{'X-Media-Client' = $headers['X-Media-Client']; 'X-Media-Resume' = '1'}
     $stale = Request '/now-playing' 'GET' $resume
     Assert ($stale.Status -eq 200 -and ($stale.Body | ConvertFrom-Json).resumePending -eq $false) 'The browser could not clear stale pause state.'
@@ -85,57 +94,29 @@ try {
     Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
-using System.Text;
 public static class MediaRemoteSmoke {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr FindWindow(string className, string title);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
-    [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr hwnd, int id);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, int msg, UIntPtr w, IntPtr l);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    public static extern IntPtr SendMessage(IntPtr hwnd, int msg, UIntPtr w, string text);
+    public static extern IntPtr SendMessage(IntPtr hwnd, int msg, UIntPtr w, IntPtr l);
     [DllImport("user32.dll")]
     public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
 }
 '@
-    $window = [MediaRemoteSmoke]::FindWindow('LocalMediaRemoteTray', 'MediaRemote Settings')
+    $window = [MediaRemoteSmoke]::FindWindow('LocalMediaRemoteTray', 'MediaRemote')
     [uint32]$owner = 0
     [void][MediaRemoteSmoke]::GetWindowThreadProcessId($window, [ref]$owner)
     Assert ($owner -eq $app.Id) 'Could not find the matching tray window.'
 
-    for ($i = 0; $i -lt 2; $i++) {
-        [void][MediaRemoteSmoke]::PostMessage($window, 0x111, [UIntPtr]::new([uint32]100), [IntPtr]::Zero)
-        for ($j = 0; $j -lt 30 -and ![MediaRemoteSmoke]::IsWindowVisible($window); $j++) {
-            Start-Sleep -Milliseconds 50
-        }
-        Assert ([MediaRemoteSmoke]::IsWindowVisible($window)) 'Settings did not open.'
-        $editor = [MediaRemoteSmoke]::GetDlgItem($window, 105)
-        Assert ($editor -ne [IntPtr]::Zero) 'The allowlist editor is missing.'
-        $entries = if ($i -eq 0) { "127.0.0.1`r`n192.168.33.7" } else { '192.168.33.7' }
-        [void][MediaRemoteSmoke]::SendMessage($editor, 0x000C, [UIntPtr]::Zero, $entries)
-        [void][MediaRemoteSmoke]::PostMessage($window, 0x111, [UIntPtr]::new([uint32]104), [IntPtr]::Zero)
-        $expectedCount = 2 - $i
-        for ($j = 0; $j -lt 30; $j++) {
-            $config = Get-Content -LiteralPath (Join-Path $dir 'config.json') -Raw | ConvertFrom-Json
-            if ($config.allowed_ips.Count -eq $expectedCount -and $config.allowed_ips -contains '192.168.33.7') { break }
-            Start-Sleep -Milliseconds 50
-        }
-        Assert ($config.allowed_ips.Count -eq $expectedCount -and $config.allowed_ips -contains '192.168.33.7') 'Apply did not update config.json.'
-        [void][MediaRemoteSmoke]::PostMessage($window, 0x0010, [UIntPtr]::Zero, [IntPtr]::Zero)
-        for ($j = 0; $j -lt 30 -and [MediaRemoteSmoke]::IsWindowVisible($window); $j++) {
-            Start-Sleep -Milliseconds 50
-        }
-        Assert (![MediaRemoteSmoke]::IsWindowVisible($window)) 'Settings did not close.'
-        if ($i -eq 0) {
-            Assert ((Request '/').Status -eq 200) 'The server stopped after Settings closed.'
-        } else {
-            $denied = try { (Request '/').Status -eq 403 } catch [System.Net.Http.HttpRequestException] { $true }
-            Assert $denied 'The removed IP address still has access.'
-        }
-    }
+    # Simulate a double-click on the notification icon (WM_APP + 1, WM_LBUTTONDBLCLK).
+    [void][MediaRemoteSmoke]::SendMessage($window, 0x8001, [UIntPtr]::new([uint32]1), [IntPtr]::new(0x0203))
+    Assert (![MediaRemoteSmoke]::IsWindowVisible($window)) 'Double-clicking the tray icon opened a window.'
     [void][MediaRemoteSmoke]::PostMessage($window, 0x111, [UIntPtr]::new([uint32]101), [IntPtr]::Zero)
     Assert ($app.WaitForExit(5000) -and $app.ExitCode -eq 0) 'Exit did not shut down the app cleanly.'
-    Write-Output "Packaged HTTP and Windows Settings checks passed. Media $($media.Status), sources $($sessions.Status), audio $($audio.Status)."
+    Assert (!(Test-Path -LiteralPath (Join-Path $dir 'config.json'))) 'Unexpected config file created.'
+    Write-Output "Packaged HTTP and tray checks passed. Media $($media.Status), sources $($sessions.Status), audio $($audio.Status)."
 } finally {
     if ($client) { $client.Dispose() }
     if ($app -and !$app.HasExited) { Stop-Process -Id $app.Id -Force }

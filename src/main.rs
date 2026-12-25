@@ -2,16 +2,11 @@
 
 mod audio;
 mod catalog;
-mod config;
 mod http;
 mod media;
 mod tray;
 
-use std::{
-    io,
-    sync::{Arc, RwLock},
-    time::Duration,
-};
+use std::{io, time::Duration};
 use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
 
 fn random_id() -> io::Result<String> {
@@ -31,18 +26,9 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let path = std::env::current_exe()?.with_file_name("config.json");
-    let allowed = config::load(&path)?;
-    let access = Arc::new(RwLock::new(config::Access {
-        allowed,
-        subnets: config::local_subnets().unwrap_or_default(),
-    }));
     let nonce = random_id()?;
     let listener = http::bind().map_err(|error| {
-        io::Error::other(format!(
-            "Could not listen on port {}: {error}",
-            config::PORT
-        ))
+        io::Error::other(format!("Could not listen on port {}: {error}", http::PORT))
     })?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -62,8 +48,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let _runtime = runtime.enter();
         tokio::net::TcpListener::from_std(listener)?
     };
-    let server = runtime.spawn(http::serve(listener, access.clone(), nonce));
-    let result = tray::run(access, path);
+    let server = runtime.spawn(http::serve(listener, nonce));
+    let result = tray::run();
     server.abort();
     runtime.shutdown_timeout(Duration::from_secs(2));
     Ok(result?)
