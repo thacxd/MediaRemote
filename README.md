@@ -9,14 +9,14 @@ MediaRemote runs in the Windows system tray and serves a remote on your local ne
 ## Quick start
 
 1. On your Windows PC, [download `MediaRemote.exe` (x64)](https://github.com/thacxd/MediaRemote/releases/latest/download/MediaRemote.exe) and double-click it.
-2. Hover over the blue play icon in the Windows system tray. The tooltip shows the PC’s address, for example `http://192.168.1.21:8765`.
-3. Connect your phone to the same network and open that URL in its browser.
+2. Open Command Prompt on the PC and run `ipconfig`. Find the **IPv4 Address** of your Wi-Fi or Ethernet adapter.
+3. Connect your phone to the same network. In its browser, open `http://<PC-IP>:8765`, replacing `<PC-IP>` with that address. For example, if the address is `192.168.1.21`, open `http://192.168.1.21:8765`.
 
-If the PC’s address changes, hover over the icon again to see the new URL. To stop the remote, right-click the icon and choose **Exit**.
+To stop the remote, right-click the blue play icon in the Windows system tray and choose **Exit**.
 
 ## Upgrading to v1.3.0
 
-Exit MediaRemote, replace `MediaRemote.exe`, and start it again. The app no longer checks device IPs or subnets. It ignores any old `config.json` file, which you can delete. The tray tooltip replaces the Settings window and QR code.
+Exit MediaRemote, replace `MediaRemote.exe`, and start it again. The app no longer checks device IPs or subnets. It ignores any old `config.json` file, which you can delete. The tray menu now contains only **Exit**.
 
 ## Controls
 
@@ -36,7 +36,7 @@ When you pause from the browser remote, **Resume** targets the session you pause
 
 ## Troubleshooting
 
-Open `http://127.0.0.1:8765` on the PC to check that the remote is running. If your phone can’t connect, check that Windows Firewall allows `MediaRemote.exe` on your private network. If you use a VPN or have multiple network adapters, run `ipconfig` on the PC and try the IPv4 address of the Wi-Fi or Ethernet adapter that shares your phone’s network, keeping `:8765` at the end.
+Open `http://127.0.0.1:8765` on the PC to check that the remote is running. If your phone can’t connect, check that Windows Firewall allows `MediaRemote.exe` on your private network. If the PC’s address has changed, run `ipconfig` again and update the URL on your phone.
 
 ## Build the Windows executable
 
