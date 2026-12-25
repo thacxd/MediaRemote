@@ -1,6 +1,5 @@
 use crate::{
     audio,
-    config::{PORT, Shared},
     media::{self, Client, Media},
 };
 use bytes::Bytes;
@@ -16,7 +15,7 @@ use socket2::{Domain, Protocol, Socket, Type};
 use std::{
     convert::Infallible,
     io,
-    net::{Ipv4Addr, SocketAddr, SocketAddrV4},
+    net::{Ipv4Addr, SocketAddrV4},
     os::windows::io::AsRawSocket,
     sync::Arc,
     time::Duration,
@@ -29,10 +28,11 @@ use windows::Win32::Networking::WinSock::{
     SO_EXCLUSIVEADDRUSE, SOCKET, SOCKET_ERROR, SOL_SOCKET, WSAGetLastError, setsockopt,
 };
 
+pub const PORT: u16 = 8765;
+
 type Reply = Response<Full<Bytes>>;
 
 struct App {
-    access: Shared,
     media: Media,
     audio: Arc<Mutex<()>>,
     page: Bytes,
@@ -59,13 +59,12 @@ pub fn bind() -> io::Result<std::net::TcpListener> {
     Ok(socket.into())
 }
 
-pub async fn serve(listener: TcpListener, access: Shared, nonce: String) {
+pub async fn serve(listener: TcpListener, nonce: String) {
     let csp = format!(
         "default-src 'none'; style-src 'nonce-{nonce}'; script-src 'nonce-{nonce}'; \
          connect-src 'self'; img-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"
     );
     let app = Arc::new(App {
-        access,
         media: Media::new(),
         audio: Arc::new(Mutex::new(())),
         page: Bytes::from(include_str!("remote.html").replace("@nonce@", &nonce)),
@@ -73,19 +72,16 @@ pub async fn serve(listener: TcpListener, access: Shared, nonce: String) {
     });
     let capacity = Arc::new(Semaphore::new(96));
     loop {
-        let (stream, peer) = match listener.accept().await {
+        let (stream, _) = match listener.accept().await {
             Ok(pair) => pair,
             Err(_) => {
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 continue;
             }
         };
-        let (SocketAddr::V4(peer), Ok(SocketAddr::V4(local))) = (peer, stream.local_addr()) else {
+        let Ok(local) = stream.local_addr() else {
             continue;
         };
-        if !app.access.read().unwrap().admits(*local.ip(), *peer.ip()) {
-            continue;
-        }
         let Ok(permit) = capacity.clone().try_acquire_owned() else {
             continue;
         };
@@ -96,18 +92,7 @@ pub async fn serve(listener: TcpListener, access: Shared, nonce: String) {
         tokio::spawn(async move {
             let _permit = permit;
             let handler = service_fn(|request| async {
-                let reply = if app.access.read().unwrap().admits(*local.ip(), *peer.ip()) {
-                    app.handle(request, &host, &origin).await
-                } else {
-                    let mut reply =
-                        text(StatusCode::FORBIDDEN, "This device is no longer allowed.");
-                    reply.headers_mut().insert(
-                        header::CONNECTION,
-                        header::HeaderValue::from_static("close"),
-                    );
-                    reply
-                };
-                Ok::<_, Infallible>(reply)
+                Ok::<_, Infallible>(app.handle(request, &host, &origin).await)
             });
             let _ = http1::Builder::new()
                 .timer(TokioTimer::new())
